@@ -530,11 +530,17 @@ struct GhostMacPopoverView: View {
                                             Text(entry.title)
                                                 .font(.callout.weight(.medium))
                                             if let detail = entry.detail, !detail.isEmpty {
-                                                Text(detail)
-                                                    .font(.footnote)
-                                                    .foregroundStyle(.secondary)
-                                                    .textSelection(.enabled)
-                                                    .fixedSize(horizontal: false, vertical: true)
+                                                if entry.kind == .result || entry.kind == .thought {
+                                                    MarkdownText(detail, font: .footnote)
+                                                        .foregroundStyle(.secondary)
+                                                        .textSelection(.enabled)
+                                                } else {
+                                                    Text(detail)
+                                                        .font(.footnote)
+                                                        .foregroundStyle(.secondary)
+                                                        .textSelection(.enabled)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
                                             }
                                         }
                                     }

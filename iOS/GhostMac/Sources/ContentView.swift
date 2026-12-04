@@ -271,13 +271,20 @@ struct ContentView: View {
                             ForEach(task.messages) { msg in
                                 HStack {
                                     if msg.role == "user" { Spacer(minLength: 36) }
-                                    Text(msg.text)
-                                        .font(.subheadline)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(msg.role == "user" ? Color.accentColor : Color(.tertiarySystemBackground))
-                                        .foregroundStyle(msg.role == "user" ? .white : .primary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                                    Group {
+                                        if msg.role == "user" {
+                                            Text(msg.text)
+                                                .font(.subheadline)
+                                        } else {
+                                            MarkdownText(msg.text, font: .subheadline)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(msg.role == "user" ? Color.accentColor : Color(.tertiarySystemBackground))
+                                    .foregroundStyle(msg.role == "user" ? .white : .primary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                                    .textSelection(.enabled)
                                     if msg.role != "user" { Spacer(minLength: 24) }
                                 }
                             }
