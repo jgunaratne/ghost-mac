@@ -925,12 +925,13 @@ struct GhostMacPopoverView: View {
                             .foregroundStyle(.orange)
                             .padding(.top, 1)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("System Settings › Privacy & Security › Accessibility")
+                            Text("System Settings › Privacy & Security › Device Control and Data Access")
                                 .font(.footnote.weight(.medium))
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("Needed for mouse clicks, typing, and shortcuts")
+                            Text("Called Accessibility on older macOS — needed for clicks, typing & shortcuts")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

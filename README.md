@@ -27,7 +27,7 @@ This compiles `GhostMac.app` (installed locally in `/Applications`) and `GhostMa
 ### 2. Grant Permissions on the Controlled Mac
 On the Mac running `GhostMacAgent.app`, open **System Settings → Privacy & Security** and enable `/Applications/GhostMacAgent.app` in:
 1. **Screen & System Audio Recording** (for live video & Gemini vision)
-2. **Accessibility** (for mouse & keyboard control)
+2. **Device Control and Data Access** *(called **Accessibility** on older macOS)* (for mouse & keyboard control)
 
 ### 3. Configure Gemini API Key
 Open **GhostMac** in your menu bar → **Settings** → enter your Google AI Studio Gemini API key → **Save & Push**.

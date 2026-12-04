@@ -116,7 +116,7 @@ struct AgentMenuView: View {
                     Image(systemName: controller.accessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(controller.accessibilityGranted ? .green : .orange)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Accessibility")
+                        Text("Device Control and Data Access (Accessibility)")
                             .font(.caption.weight(.medium))
                             .fixedSize(horizontal: false, vertical: true)
                         Text("Add /Applications/GhostMacAgent.app for mouse & keyboard control")
