@@ -8,6 +8,7 @@ struct ExpandedViewerWindow: View {
     @State private var clickMode: String = "click"
     @State private var manualTypeText = ""
     @State private var promptText = ""
+    @State private var showQuickFill = false
     @State private var lastClickIndicator: CGPoint?
     @State private var keyMonitor: Any?
     @State private var scrollMonitor: Any?
@@ -102,6 +103,14 @@ struct ExpandedViewerWindow: View {
                 }
                 .controlSize(.small)
 
+                Button {
+                    showQuickFill = true
+                } label: {
+                    Label("Passwords", systemImage: "key.fill")
+                }
+                .controlSize(.small)
+                .help("Quick Fill Passwords, 2FA & Keychain")
+
                 Button("↑") {
                     Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
                 }
@@ -149,6 +158,15 @@ struct ExpandedViewerWindow: View {
             .background(.regularMaterial)
         }
         .frame(minWidth: 700, minHeight: 540)
+        .sheet(isPresented: $showQuickFill) {
+            MacQuickFillView(
+                targetName: client.activeProfileName,
+                sendInput: { req in await client.sendInput(req) },
+                onClose: { showQuickFill = false }
+            )
+            .padding(16)
+            .frame(width: 420)
+        }
         .onAppear {
             client.beginViewing()
             installInputMonitors()

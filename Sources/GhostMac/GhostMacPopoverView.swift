@@ -8,6 +8,7 @@ struct GhostMacPopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var promptText = ""
     @State private var showSettings = false
+    @State private var showQuickFill = false
     @State private var showPairingQR = false
     @State private var showActivity = true
     @State private var apiKeyDraft = ""
@@ -30,6 +31,12 @@ struct GhostMacPopoverView: View {
 
             if showSettings {
                 settingsView
+            } else if showQuickFill {
+                MacQuickFillView(
+                    targetName: client.activeProfileName,
+                    sendInput: { req in await client.sendInput(req) },
+                    onClose: { showQuickFill = false }
+                )
             } else {
                 mainView
             }
@@ -45,6 +52,9 @@ struct GhostMacPopoverView: View {
             client.endViewing()
         }
         .onChange(of: showSettings) { _, _ in
+            invalidatePopoverShadow()
+        }
+        .onChange(of: showQuickFill) { _, _ in
             invalidatePopoverShadow()
         }
         .onChange(of: showPairingQR) { _, _ in
@@ -136,6 +146,14 @@ struct GhostMacPopoverView: View {
                 }
 
                 if !showSettings {
+                    toolbarIconButton(
+                        systemName: "key.fill",
+                        isActive: showQuickFill,
+                        help: "Quick Fill Passwords & 2FA"
+                    ) {
+                        showQuickFill.toggle()
+                    }
+
                     toolbarIconButton(systemName: "arrow.up.left.and.arrow.down.right", help: "Expand to full screen") {
                         NSApp.activate(ignoringOtherApps: true)
                         openWindow(id: "expanded-viewer")
@@ -148,6 +166,7 @@ struct GhostMacPopoverView: View {
                     help: showSettings ? "Close Settings" : "Settings & Saved Macs"
                 ) {
                     showSettings.toggle()
+                    showQuickFill = false
                     showPairingQR = false
                     settingsFeedback = nil
                 }
@@ -837,7 +856,7 @@ struct GhostMacPopoverView: View {
     private func installPopoverInputMonitors() {
         removePopoverInputMonitors()
         popoverKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard interactMode, !showSettings else { return event }
+            guard interactMode, !showSettings, !showQuickFill else { return event }
             guard let win = NSApp.keyWindow, win.title != "GhostMac Display" else {
                 return event
             }

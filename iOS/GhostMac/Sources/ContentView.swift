@@ -13,6 +13,7 @@ struct ContentView: View {
 
     @State private var promptText = ""
     @State private var showSettings = false
+    @State private var showQuickFill = false
     @State private var showFullscreen = false
     @State private var showQRScanner = false
     @State private var apiKeyDraft = ""
@@ -65,6 +66,11 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showSettings) {
             settingsSheet
+        }
+        .sheet(isPresented: $showQuickFill) {
+            QuickFillSheet(targetName: client.activeProfileName) { req in
+                await client.sendInput(req)
+            }
         }
         .fullScreenCover(isPresented: $showFullscreen) {
             fullscreenDisplay
@@ -614,6 +620,16 @@ struct ContentView: View {
                     }
 
                     Button {
+                        showQuickFill = true
+                    } label: {
+                        Image(systemName: "key.fill")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .ghostGlassCircle(interactive: true)
+                    }
+                    .accessibilityLabel("Quick Fill passwords and 2FA")
+
+                    Button {
                         showFullscreen = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -667,6 +683,15 @@ struct ContentView: View {
                             .ghostGlassCircle(interactive: true)
                     }
                     .accessibilityLabel("Close full screen display")
+                    Button {
+                        showQuickFill = true
+                    } label: {
+                        Image(systemName: "key.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .ghostGlassCircle(interactive: true)
+                    }
+                    .accessibilityLabel("Quick Fill passwords and 2FA")
                     Button {
                         rightClickNext.toggle()
                     } label: {

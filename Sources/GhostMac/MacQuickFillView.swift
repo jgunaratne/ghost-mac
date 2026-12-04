@@ -1,0 +1,239 @@
+import GhostMacShared
+import SwiftUI
+
+struct MacQuickFillView: View {
+    let targetName: String
+    let sendInput: (ManualInputRequest) async -> Void
+    let onClose: () -> Void
+
+    @State private var username = ""
+    @State private var password = ""
+    @State private var otpCode = ""
+    @State private var pressEnterAfter = true
+
+    @State private var isUnlocked = false
+    @State private var vaultItems: [VaultItem] = []
+    @State private var newLabel = ""
+    @State private var isSending = false
+    @State private var statusMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Quick Fill into \(targetName)", systemImage: "key.fill")
+                    .font(.headline)
+                Spacer()
+                Button("Close") {
+                    clearFields()
+                    onClose()
+                }
+                .controlSize(.small)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Apple Passwords & 2FA AutoFill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                    GridRow {
+                        Text("User").font(.footnote).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                        TextField("Username or email", text: $username)
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.username)
+                    }
+                    GridRow {
+                        Text("Pass").font(.footnote).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                        SecureField("Password", text: $password)
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.password)
+                    }
+                    GridRow {
+                        Text("2FA").font(.footnote).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                        TextField("One-time code", text: $otpCode)
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.oneTimeCode)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Button("User → Tab → Pass") {
+                        Task { await typeLogin(user: username, pass: password, submit: pressEnterAfter) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(username.isEmpty || password.isEmpty || isSending)
+
+                    Button("User") {
+                        Task { await typeSingle(username, pressEnter: false) }
+                    }
+                    .controlSize(.small)
+                    .disabled(username.isEmpty || isSending)
+
+                    Button("Pass") {
+                        Task { await typeSingle(password, pressEnter: pressEnterAfter) }
+                    }
+                    .controlSize(.small)
+                    .disabled(password.isEmpty || isSending)
+
+                    Button("2FA") {
+                        Task { await typeSingle(otpCode, pressEnter: pressEnterAfter) }
+                    }
+                    .controlSize(.small)
+                    .disabled(otpCode.isEmpty || isSending)
+
+                    Spacer()
+
+                    Toggle("⏎", isOn: $pressEnterAfter)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .help("Press Return after typing")
+                }
+            }
+            .padding(10)
+            .background(Color.primary.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Apple Keychain Vault")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !isUnlocked {
+                        Button {
+                            Task { await unlockVault() }
+                        } label: {
+                            Label("Unlock with Touch ID", systemImage: "touchid")
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                if isUnlocked {
+                    if vaultItems.isEmpty {
+                        Text("No saved Keychain items yet. Enter credentials above and save with a label below.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 6) {
+                                ForEach(vaultItems) { item in
+                                    HStack(spacing: 6) {
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(item.label).font(.callout.weight(.medium))
+                                            if !item.username.isEmpty {
+                                                Text(item.username).font(.footnote).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        Spacer()
+                                        if !item.username.isEmpty && !item.secret.isEmpty {
+                                            Button("Fill") {
+                                                Task { await typeLogin(user: item.username, pass: item.secret, submit: pressEnterAfter) }
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .controlSize(.mini)
+                                        }
+                                        if !item.username.isEmpty {
+                                            Button("User") {
+                                                Task { await typeSingle(item.username, pressEnter: false) }
+                                            }
+                                            .controlSize(.mini)
+                                        }
+                                        if !item.secret.isEmpty {
+                                            Button("Pass") {
+                                                Task { await typeSingle(item.secret, pressEnter: pressEnterAfter) }
+                                            }
+                                            .controlSize(.mini)
+                                        }
+                                        Button(role: .destructive) {
+                                            vaultItems.removeAll { $0.id == item.id }
+                                            KeychainVault.saveItems(vaultItems)
+                                        } label: {
+                                            Image(systemName: "trash")
+                                        }
+                                        .controlSize(.mini)
+                                        .accessibilityLabel("Delete \(item.label)")
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 130)
+                    }
+
+                    HStack(spacing: 6) {
+                        TextField("Save above as label (e.g. Bank)", text: $newLabel)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                        Button("Save") {
+                            saveCurrentToVault()
+                        }
+                        .controlSize(.small)
+                        .disabled(newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (username.isEmpty && password.isEmpty))
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.primary.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onDisappear {
+            clearFields()
+        }
+    }
+
+    private func unlockVault() async {
+        let ok = await BiometricAuth.authenticate(reason: "Unlock GhostMac Keychain Vault")
+        if ok {
+            vaultItems = KeychainVault.loadItems()
+            isUnlocked = true
+        } else {
+            statusMessage = "Authentication cancelled."
+        }
+    }
+
+    private func saveCurrentToVault() {
+        let label = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty else { return }
+        let item = VaultItem(label: label, username: username, secret: password)
+        vaultItems.insert(item, at: 0)
+        KeychainVault.saveItems(vaultItems)
+        newLabel = ""
+        statusMessage = "Saved '\(label)' to Apple Keychain."
+    }
+
+    private func typeSingle(_ text: String, pressEnter: Bool) async {
+        guard !text.isEmpty else { return }
+        isSending = true
+        defer { isSending = false }
+        await sendInput(ManualInputRequest(action: "type", text: text, pressEnter: pressEnter))
+        clearFields()
+        onClose()
+    }
+
+    private func typeLogin(user: String, pass: String, submit: Bool) async {
+        guard !user.isEmpty, !pass.isEmpty else { return }
+        isSending = true
+        defer { isSending = false }
+        await sendInput(ManualInputRequest(action: "type", text: user, pressEnter: false))
+        try? await Task.sleep(nanoseconds: 140_000_000)
+        await sendInput(ManualInputRequest(action: "key", keys: ["tab"]))
+        try? await Task.sleep(nanoseconds: 140_000_000)
+        await sendInput(ManualInputRequest(action: "type", text: pass, pressEnter: submit))
+        clearFields()
+        onClose()
+    }
+
+    private func clearFields() {
+        username = ""
+        password = ""
+        otpCode = ""
+    }
+}

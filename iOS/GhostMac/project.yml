@@ -37,5 +37,6 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: "GhostMac uses the camera to scan the pairing QR code from your Mac."
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "GhostMac uses the microphone for hands-free voice prompts to Gemini Neon."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "GhostMac transcribes your voice into prompts for your remote Mac."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "GhostMac uses Face ID to unlock your saved Keychain credentials."
         INFOPLIST_KEY_NSAppTransportSecurity:
           NSAllowsLocalNetworking: YES
