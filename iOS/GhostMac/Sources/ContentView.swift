@@ -139,41 +139,36 @@ struct ContentView: View {
                             Label("Add Mac…", systemImage: "plus")
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(client.isConnected ? (isRunning ? Color.blue : Color.green) : Color.red)
+                                .frame(width: 8, height: 8)
                             Text(client.activeProfileName)
                                 .font(.headline)
                                 .foregroundStyle(.primary)
+                                .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(client.isConnected ? (isRunning ? Color.blue : Color.green) : Color.red)
-                            .frame(width: 9, height: 9)
-                        Text(videoStream.isStreaming ? "H.264" : (client.isConnected ? "Online" : "Offline"))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                        .fixedSize()
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showScreenDrawer.toggle()
-                            }
-                        } label: {
-                            Image(systemName: showScreenDrawer ? "rectangle.compress.vertical" : "display")
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showScreenDrawer.toggle()
                         }
-                        Button {
-                            showSettings = true
-                            settingsFeedback = nil
-                        } label: {
-                            Image(systemName: "gearshape")
-                        }
+                    } label: {
+                        Image(systemName: showScreenDrawer ? "rectangle.compress.vertical" : "display")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showSettings = true
+                        settingsFeedback = nil
+                    } label: {
+                        Image(systemName: "gearshape")
                     }
                 }
             }
@@ -709,22 +704,24 @@ struct ContentView: View {
                 }
             }
 
-            GhostGlassGroup(spacing: 6) {
-                HStack(spacing: 6) {
-                    glassKeyButton(rightClickNext ? "Right-Click ✓" : "Right-Click", tint: rightClickNext ? .accentColor : nil) {
-                        rightClickNext.toggle()
-                    }
-                    glassKeyButton("Esc") {
-                        Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
-                    }
-                    glassKeyButton("⌘Space") {
-                        Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
-                    }
-                    glassKeyButton("↑") {
-                        Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
-                    }
-                    glassKeyButton("↓") {
-                        Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
+            ScrollView(.horizontal, showsIndicators: false) {
+                GhostGlassGroup(spacing: 6) {
+                    HStack(spacing: 6) {
+                        glassKeyButton(rightClickNext ? "Right-Click ✓" : "Right-Click", tint: rightClickNext ? .accentColor : nil) {
+                            rightClickNext.toggle()
+                        }
+                        glassKeyButton("Esc") {
+                            Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
+                        }
+                        glassKeyButton("⌘Space") {
+                            Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
+                        }
+                        glassKeyButton("↑") {
+                            Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
+                        }
+                        glassKeyButton("↓") {
+                            Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
+                        }
                     }
                 }
             }
@@ -737,6 +734,8 @@ struct ContentView: View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .foregroundStyle(tint != nil ? .white : .primary)
