@@ -270,55 +270,83 @@ struct ContentView: View {
             }
 
             if let task = activeTask, (!task.messages.isEmpty || !task.logs.isEmpty) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(task.messages) { msg in
-                            HStack {
-                                if msg.role == "user" { Spacer(minLength: 36) }
-                                Text(msg.text)
-                                    .font(.subheadline)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(msg.role == "user" ? Color.accentColor : Color(.tertiarySystemBackground))
-                                    .foregroundStyle(msg.role == "user" ? .white : .primary)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                                if msg.role != "user" { Spacer(minLength: 24) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(task.messages) { msg in
+                                HStack {
+                                    if msg.role == "user" { Spacer(minLength: 36) }
+                                    Text(msg.text)
+                                        .font(.subheadline)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(msg.role == "user" ? Color.accentColor : Color(.tertiarySystemBackground))
+                                        .foregroundStyle(msg.role == "user" ? .white : .primary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                                    if msg.role != "user" { Spacer(minLength: 24) }
+                                }
                             }
-                        }
 
-                        if !task.logs.isEmpty {
-                            DisclosureGroup("Steps (\(task.logs.count))") {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(task.logs.suffix(20)) { entry in
-                                        HStack(alignment: .top, spacing: 6) {
-                                            Image(systemName: icon(for: entry.kind))
-                                                .font(.caption2)
-                                                .foregroundStyle(color(for: entry.kind))
-                                                .frame(width: 14)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(entry.title)
-                                                    .font(.caption.weight(.medium))
-                                                if let detail = entry.detail, !detail.isEmpty {
-                                                    Text(detail)
-                                                        .font(.caption2)
-                                                        .foregroundStyle(.secondary)
+                            if !task.logs.isEmpty {
+                                DisclosureGroup("Steps (\(task.logs.count))") {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        ForEach(task.logs.suffix(20)) { entry in
+                                            HStack(alignment: .top, spacing: 6) {
+                                                Image(systemName: icon(for: entry.kind))
+                                                    .font(.caption2)
+                                                    .foregroundStyle(color(for: entry.kind))
+                                                    .frame(width: 14)
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(entry.title)
+                                                        .font(.caption.weight(.medium))
+                                                    if let detail = entry.detail, !detail.isEmpty {
+                                                        Text(detail)
+                                                            .font(.caption2)
+                                                            .foregroundStyle(.secondary)
+                                                    }
                                                 }
                                             }
+                                            .frame(maxWidth: .infinity, alignment: .leading)
                                         }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
                                     }
+                                    .padding(.top, 4)
                                 }
-                                .padding(.top, 4)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
                             }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 2)
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id("chat-bottom")
+                        }
+                        .padding(10)
+                    }
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("chat-bottom", anchor: .bottom)
                         }
                     }
-                    .padding(10)
+                    .onChange(of: task.id) { _, _ in
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("chat-bottom", anchor: .bottom)
+                        }
+                    }
+                    .onChange(of: task.messages.count) { _, _ in
+                        DispatchQueue.main.async {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo("chat-bottom", anchor: .bottom)
+                            }
+                        }
+                    }
+                    .onChange(of: task.logs.count) { _, _ in
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("chat-bottom", anchor: .bottom)
+                        }
+                    }
                 }
-                .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 ContentUnavailableView(
                     "Ready for Gemini Neon",
