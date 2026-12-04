@@ -94,13 +94,14 @@ struct AgentMenuView: View {
                 HStack(alignment: .top) {
                     Image(systemName: controller.screenGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(controller.screenGranted ? .green : .orange)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Screen & System Audio Recording")
-                            .font(.caption.weight(.medium))
+                            .font(.footnote.weight(.medium))
                             .fixedSize(horizontal: false, vertical: true)
                         Text("Add /Applications/GhostMacAgent.app for live display & Gemini vision")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.8))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
@@ -109,19 +110,21 @@ struct AgentMenuView: View {
                             controller.requestScreenPermission()
                         }
                         .controlSize(.small)
+                        .accessibilityLabel("Open Screen Recording settings")
                     }
                 }
 
                 HStack(alignment: .top) {
                     Image(systemName: controller.accessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(controller.accessibilityGranted ? .green : .orange)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Device Control and Data Access (Accessibility)")
-                            .font(.caption.weight(.medium))
+                            .font(.footnote.weight(.medium))
                             .fixedSize(horizontal: false, vertical: true)
                         Text("Add /Applications/GhostMacAgent.app for mouse & keyboard control")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.8))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
@@ -130,13 +133,14 @@ struct AgentMenuView: View {
                             controller.requestAccessibilityPermission()
                         }
                         .controlSize(.small)
+                        .accessibilityLabel("Open Device Control and Data Access settings")
                     }
                 }
 
                 if !controller.screenGranted || !controller.accessibilityGranted {
-                    Text("If GhostMacAgent is already listed, toggle it OFF → ON and click Quit & Reopen.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    Text("If GhostMacAgent is already listed, remove (–) and re-add (+) it.")
+                        .font(.footnote)
+                        .foregroundStyle(.primary.opacity(0.8))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -145,25 +149,27 @@ struct AgentMenuView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Gemini Neon")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary.opacity(0.85))
 
                 HStack {
                     Text("Model")
-                        .font(.caption)
-                        .frame(width: 50, alignment: .leading)
+                        .font(.footnote)
+                        .frame(width: 52, alignment: .leading)
                     TextField("gemini-4-neon", text: $controller.modelInput)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
+                        .accessibilityLabel("Gemini model name")
                 }
 
                 HStack {
                     Text("API Key")
-                        .font(.caption)
-                        .frame(width: 50, alignment: .leading)
+                        .font(.footnote)
+                        .frame(width: 52, alignment: .leading)
                     SecureField("Paste Gemini API key", text: $controller.apiKeyInput)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
+                        .accessibilityLabel("Gemini API key")
                 }
 
                 HStack {

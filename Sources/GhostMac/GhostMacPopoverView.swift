@@ -232,8 +232,10 @@ struct GhostMacPopoverView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "key.fill")
                             .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
                         Text("Gemini API key not configured on \(client.activeProfileName).")
-                            .font(.caption)
+                            .font(.footnote)
+                            .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Set Key") {
@@ -242,8 +244,8 @@ struct GhostMacPopoverView: View {
                         .controlSize(.small)
                     }
                     .padding(10)
-                    .background(Color.orange.opacity(0.10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.28), lineWidth: 1))
+                    .background(Color.orange.opacity(0.12))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.42), lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 } else if !h.screenRecordingGranted || !h.accessibilityGranted {
                     permissionsChecklistCard(h)
@@ -253,10 +255,39 @@ struct GhostMacPopoverView: View {
             promptInputBar
 
             if let msg = client.feedbackMessage, !msg.isEmpty {
-                Text(msg)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.top, 1)
+                        .accessibilityHidden(true)
+                    Text(msg)
+                        .font(.footnote)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        client.feedbackMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss message")
+                    .accessibilityLabel("Dismiss alert message")
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.red.opacity(0.45), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Alert: \(msg)")
             }
 
             activityLogView
@@ -317,18 +348,20 @@ struct GhostMacPopoverView: View {
                                 VStack(spacing: 8) {
                                     Image(systemName: "wifi.slash")
                                         .font(.title2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.white.opacity(0.88))
+                                        .accessibilityHidden(true)
                                     Text("Waiting for \(client.activeProfileName)…")
                                         .font(.callout)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.white.opacity(0.92))
                                 }
                             } else {
                                 VStack(spacing: 8) {
                                     ProgressView()
                                         .controlSize(.small)
+                                        .colorScheme(.dark)
                                     Text(client.screenError ?? videoStream.lastError ?? "Connecting to live display…")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.white.opacity(0.90))
                                         .multilineTextAlignment(.center)
                                         .padding(.horizontal, 20)
                                 }
@@ -358,20 +391,24 @@ struct GhostMacPopoverView: View {
                         .stroke(Color.primary.opacity(0.14), lineWidth: 1)
                 )
 
-            // Subtle Apple Control Center-style floating HUD pills
+            // High-contrast floating HUD pills over video canvas
             HStack {
                 if videoStream.isStreaming {
                     HStack(spacing: 5) {
                         Circle()
                             .fill(Color.green)
-                            .frame(width: 6, height: 6)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
                         Text("LIVE")
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(.ultraThinMaterial)
+                    .background(Color.black.opacity(0.76))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
                     .clipShape(Capsule())
+                    .accessibilityElement(children: .combine)
                     .accessibilityLabel("Live video stream active")
                 }
 
@@ -383,17 +420,18 @@ struct GhostMacPopoverView: View {
                         if !interactMode { clickMode = "click" }
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: interactMode ? "cursorarrow.click.2" : "eye")
-                            .font(.caption.weight(.medium))
+                            .font(.caption.weight(.semibold))
                         Text(interactMode ? "Interactive" : "View Only")
-                            .font(.caption.weight(.medium))
+                            .font(.caption.weight(.semibold))
                     }
-                    .padding(.horizontal, 8)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(.ultraThinMaterial)
+                    .background(Color.black.opacity(0.76))
                     .overlay(
-                        Capsule().stroke(interactMode ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1)
+                        Capsule().stroke(interactMode ? Color.accentColor : Color.white.opacity(0.28), lineWidth: 1.2)
                     )
                     .clipShape(Capsule())
                 }
@@ -423,6 +461,7 @@ struct GhostMacPopoverView: View {
             .textFieldStyle(.plain)
             .font(.body)
             .disabled(!client.isConnected || client.isSendingPrompt)
+            .accessibilityLabel(client.status?.activeTaskId != nil ? "Follow-up prompt for Gemini Neon" : "Prompt for Gemini Neon")
             .onSubmit {
                 submitPrompt(newTask: false)
             }
@@ -485,13 +524,15 @@ struct GhostMacPopoverView: View {
             HStack(spacing: 6) {
                 Image(systemName: "shield.lefthalf.filled.badge.checkmark")
                     .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
                 Text("Approval Needed: \(approval.title)")
                     .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(approval.detail)
                 .font(.footnote.monospaced())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.86))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("Approve / Continue") {
@@ -509,12 +550,14 @@ struct GhostMacPopoverView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.11))
+        .background(Color.orange.opacity(0.12))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+                .stroke(Color.orange.opacity(0.42), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Approval needed: \(approval.title)")
     }
 
     private var activityLogView: some View {
@@ -526,21 +569,31 @@ struct GhostMacPopoverView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: showActivity ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text("Activity")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.85))
                     Spacer()
                     if let summary = client.status?.lastSummary, !summary.isEmpty, !isRunning {
-                        Label("Done", systemImage: "checkmark.circle.fill")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.green)
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.green)
+                                .accessibilityHidden(true)
+                            Text("Done")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.primary)
+                        }
                     }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Activity log")
+            .accessibilityValue(showActivity ? "Expanded" : "Collapsed")
+            .accessibilityAddTraits(.isHeader)
 
             if showActivity {
                 if let logs = client.status?.logs, !logs.isEmpty {
@@ -554,19 +607,21 @@ struct GhostMacPopoverView: View {
                                             .foregroundStyle(color(for: entry.kind))
                                             .frame(width: 15)
                                             .padding(.top, 2)
+                                            .accessibilityHidden(true)
 
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(entry.title)
                                                 .font(.callout.weight(.medium))
+                                                .foregroundStyle(.primary)
                                             if let detail = entry.detail, !detail.isEmpty {
                                                 if entry.kind == .result || entry.kind == .thought {
                                                     MarkdownText(detail, font: .footnote)
-                                                        .foregroundStyle(.secondary)
+                                                        .foregroundStyle(.primary.opacity(0.84))
                                                         .textSelection(.enabled)
                                                 } else {
                                                     Text(detail)
                                                         .font(.footnote)
-                                                        .foregroundStyle(.secondary)
+                                                        .foregroundStyle(.primary.opacity(0.84))
                                                         .textSelection(.enabled)
                                                         .fixedSize(horizontal: false, vertical: true)
                                                 }
@@ -673,29 +728,34 @@ struct GhostMacPopoverView: View {
 
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                     GridRow {
-                        Text("Name").font(.caption).foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
+                        Text("Name").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
                         TextField("Work Mac / Home Mac", text: $client.profileName)
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Mac display name")
                     }
                     GridRow {
-                        Text("Server").font(.caption).foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
+                        Text("Server").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
                         TextField("http://your-mac.local:7821 or https://...", text: $client.serverURL)
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Server URL")
                     }
                     GridRow {
-                        Text("Token").font(.caption).foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
+                        Text("Token").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
                         SecureField("Shared bearer token", text: $client.token)
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Shared bearer token")
                     }
                     GridRow {
-                        Text("Model").font(.caption).foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
+                        Text("Model").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
                         TextField("gemini-4-neon", text: $client.model)
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Gemini model name")
                     }
                     GridRow {
-                        Text("API Key").font(.caption).foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
+                        Text("API Key").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
                         SecureField(client.health?.hasApiKey == true ? "•••••••• (saved on Mac)" : "Paste Gemini API key", text: $apiKeyDraft)
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Gemini API key")
                     }
                 }
 
@@ -739,10 +799,11 @@ struct GhostMacPopoverView: View {
                             .padding(8)
                             .background(Color.white)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .accessibilityLabel("QR code to pair GhostMac iOS app with \(client.activeProfileName)")
                     }
                     Text("Scan in GhostMac (iOS) to pair \(client.activeProfileName)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(.primary.opacity(0.85))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(10)
@@ -752,9 +813,13 @@ struct GhostMacPopoverView: View {
 
             if let settingsFeedback {
                 Text(settingsFeedback)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             HStack {
@@ -936,8 +1001,10 @@ struct GhostMacPopoverView: View {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill")
                     .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
                 Text("Permissions needed on \(client.activeProfileName)")
                     .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -948,13 +1015,15 @@ struct GhostMacPopoverView: View {
                             .font(.footnote)
                             .foregroundStyle(.orange)
                             .padding(.top, 1)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("System Settings › Privacy & Security › Screen & System Audio Recording")
                                 .font(.footnote.weight(.medium))
+                                .foregroundStyle(.primary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text("Needed for live display and Gemini vision")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.footnote)
+                                .foregroundStyle(.primary.opacity(0.84))
                         }
                     }
                 }
@@ -964,13 +1033,15 @@ struct GhostMacPopoverView: View {
                             .font(.footnote)
                             .foregroundStyle(.orange)
                             .padding(.top, 1)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("System Settings › Privacy & Security › Device Control and Data Access")
                                 .font(.footnote.weight(.medium))
+                                .foregroundStyle(.primary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text("Called Accessibility on older macOS — needed for clicks, typing & shortcuts")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.footnote)
+                                .foregroundStyle(.primary.opacity(0.84))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -983,17 +1054,18 @@ struct GhostMacPopoverView: View {
                 Text("3. If GhostMacAgent is already listed, select it, click **–** to remove it, then **+** to re-add it.")
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary.opacity(0.86))
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10))
+        .background(Color.orange.opacity(0.12))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.orange.opacity(0.32), lineWidth: 1)
+                .stroke(Color.orange.opacity(0.42), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
     }
 
     private func missingPermissionsText(_ h: AgentHealth) -> String {
@@ -1016,7 +1088,7 @@ struct GhostMacPopoverView: View {
     private func color(for kind: LogEntryKind) -> Color {
         switch kind {
         case .info: return .secondary
-        case .thought: return .purple
+        case .thought: return .accentColor
         case .action: return .blue
         case .result: return .green
         case .error: return .red

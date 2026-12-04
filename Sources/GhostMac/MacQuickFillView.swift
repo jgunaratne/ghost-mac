@@ -40,22 +40,25 @@ struct MacQuickFillView: View {
 
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                     GridRow {
-                        Text("User").font(.footnote).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                        Text("User").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 46, alignment: .trailing)
                         TextField("Username or email", text: $username)
                             .textFieldStyle(.roundedBorder)
                             .textContentType(.username)
+                            .accessibilityLabel("Username or email")
                     }
                     GridRow {
-                        Text("Pass").font(.footnote).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                        Text("Pass").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 46, alignment: .trailing)
                         SecureField("Password", text: $password)
                             .textFieldStyle(.roundedBorder)
                             .textContentType(.password)
+                            .accessibilityLabel("Password")
                     }
                     GridRow {
-                        Text("2FA").font(.footnote).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                        Text("2FA").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 46, alignment: .trailing)
                         TextField("One-time code", text: $otpCode)
                             .textFieldStyle(.roundedBorder)
                             .textContentType(.oneTimeCode)
+                            .accessibilityLabel("Two-factor authentication one-time code")
                     }
                 }
 
@@ -66,24 +69,28 @@ struct MacQuickFillView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(username.isEmpty || password.isEmpty || isSending)
+                    .accessibilityLabel("Type username, press Tab, then type password")
 
                     Button("User") {
                         Task { await typeSingle(username, pressEnter: false) }
                     }
                     .controlSize(.small)
                     .disabled(username.isEmpty || isSending)
+                    .accessibilityLabel("Type username only")
 
                     Button("Pass") {
                         Task { await typeSingle(password, pressEnter: pressEnterAfter) }
                     }
                     .controlSize(.small)
                     .disabled(password.isEmpty || isSending)
+                    .accessibilityLabel("Type password only")
 
                     Button("2FA") {
                         Task { await typeSingle(otpCode, pressEnter: pressEnterAfter) }
                     }
                     .controlSize(.small)
                     .disabled(otpCode.isEmpty || isSending)
+                    .accessibilityLabel("Type one-time code")
 
                     Spacer()
 
@@ -91,6 +98,7 @@ struct MacQuickFillView: View {
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
                         .help("Press Return after typing")
+                        .accessibilityLabel("Press Return after typing")
                 }
 
                 Toggle("Save to \(targetName) Agent Vault (auto-login next time)", isOn: $saveToAgentVault)
@@ -100,6 +108,7 @@ struct MacQuickFillView: View {
                     TextField("Site key name (e.g. wells_fargo)", text: $agentSecretPrefix)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
+                        .accessibilityLabel("Site key name for remote Agent Vault")
                 }
             }
             .padding(10)
@@ -144,19 +153,22 @@ struct MacQuickFillView: View {
                                                 Task { await typeLogin(user: item.username, pass: item.secret, submit: pressEnterAfter) }
                                             }
                                             .buttonStyle(.borderedProminent)
-                                            .controlSize(.mini)
+                                            .controlSize(.small)
+                                            .accessibilityLabel("Fill username and password for \(item.label)")
                                         }
                                         if !item.username.isEmpty {
                                             Button("User") {
                                                 Task { await typeSingle(item.username, pressEnter: false) }
                                             }
-                                            .controlSize(.mini)
+                                            .controlSize(.small)
+                                            .accessibilityLabel("Type username for \(item.label)")
                                         }
                                         if !item.secret.isEmpty {
                                             Button("Pass") {
                                                 Task { await typeSingle(item.secret, pressEnter: pressEnterAfter) }
                                             }
-                                            .controlSize(.mini)
+                                            .controlSize(.small)
+                                            .accessibilityLabel("Type password for \(item.label)")
                                         }
                                         Button(role: .destructive) {
                                             vaultItems.removeAll { $0.id == item.id }
@@ -164,7 +176,7 @@ struct MacQuickFillView: View {
                                         } label: {
                                             Image(systemName: "trash")
                                         }
-                                        .controlSize(.mini)
+                                        .controlSize(.small)
                                         .accessibilityLabel("Delete \(item.label)")
                                     }
                                     .padding(.vertical, 2)
@@ -178,6 +190,7 @@ struct MacQuickFillView: View {
                         TextField("Save above as label (e.g. Bank)", text: $newLabel)
                             .textFieldStyle(.roundedBorder)
                             .controlSize(.small)
+                            .accessibilityLabel("Label for new Keychain vault item")
                         Button("Save") {
                             saveCurrentToVault()
                         }
@@ -193,7 +206,12 @@ struct MacQuickFillView: View {
             if let statusMessage {
                 Text(statusMessage)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
         .onDisappear {

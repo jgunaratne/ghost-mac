@@ -52,28 +52,36 @@ struct ExpandedViewerWindow: View {
 
                 HStack(spacing: 8) {
                     if videoStream.isStreaming {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Circle().fill(.green).frame(width: 7, height: 7)
+                                .accessibilityHidden(true)
                             Text("LIVE")
-                                .font(.caption2.bold())
+                                .font(.caption.bold())
+                                .foregroundStyle(.white)
                         }
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(.ultraThinMaterial)
+                        .background(Color.black.opacity(0.76))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
                         .clipShape(Capsule())
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Live video stream active")
                     }
 
                     Button {
                         NSApp.keyWindow?.toggleFullScreen(nil)
                     } label: {
                         Label("Fullscreen", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 9)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(.ultraThinMaterial)
+                            .background(Color.black.opacity(0.76))
+                            .overlay(Capsule().stroke(Color.white.opacity(0.26), lineWidth: 1))
                             .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Toggle fullscreen display")
                 }
                 .padding(12)
             }
@@ -86,22 +94,28 @@ struct ExpandedViewerWindow: View {
                 }
                 .controlSize(.small)
                 .tint(clickMode == "double_click" ? .accentColor : nil)
+                .accessibilityLabel("Next click is a double-click")
+                .accessibilityValue(clickMode == "double_click" ? "Active" : "Inactive")
 
                 Button(clickMode == "right_click" ? "Right-Click ✓" : "Right-Click") {
                     clickMode = (clickMode == "right_click") ? "click" : "right_click"
                 }
                 .controlSize(.small)
                 .tint(clickMode == "right_click" ? .accentColor : nil)
+                .accessibilityLabel("Next click is a right-click")
+                .accessibilityValue(clickMode == "right_click" ? "Active" : "Inactive")
 
                 Button("Esc") {
                     Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
                 }
                 .controlSize(.small)
+                .accessibilityLabel("Send Escape key")
 
                 Button("⌘Space") {
                     Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
                 }
                 .controlSize(.small)
+                .accessibilityLabel("Open Spotlight with Command Space")
 
                 Button {
                     showQuickFill = true
@@ -110,21 +124,25 @@ struct ExpandedViewerWindow: View {
                 }
                 .controlSize(.small)
                 .help("Quick Fill Passwords, 2FA & Keychain")
+                .accessibilityLabel("Quick Fill Passwords, 2FA, and Keychain")
 
                 Button("↑") {
                     Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
                 }
                 .controlSize(.small)
+                .accessibilityLabel("Scroll up")
 
                 Button("↓") {
                     Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
                 }
                 .controlSize(.small)
+                .accessibilityLabel("Scroll down")
 
                 TextField("Type directly onto \(client.activeProfileName)…", text: $manualTypeText)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
                     .frame(maxWidth: 220)
+                    .accessibilityLabel("Type text directly onto \(client.activeProfileName)")
                     .onSubmit {
                         let t = manualTypeText
                         guard !t.isEmpty else { return }
@@ -137,6 +155,7 @@ struct ExpandedViewerWindow: View {
                 TextField("Gemini Neon prompt…", text: $promptText)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
+                    .accessibilityLabel("Prompt for Gemini Neon")
                     .onSubmit { submitPrompt() }
 
                 if isRunning {
