@@ -72,8 +72,20 @@ ${extra_plist}
 </plist>
 EOF
 
-    codesign --force --deep --sign - "$app_path" >/dev/null 2>&1 || true
+    codesign --force --deep --sign "$SIGN_IDENTITY" "$app_path"
 }
+
+echo "==> Resolving code-signing identity..."
+if [[ -z "${GHOSTMAC_SIGN_IDENTITY:-}" ]]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
+    if [[ -z "$SIGN_IDENTITY" ]]; then
+        SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $2; exit}')"
+    fi
+    SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+else
+    SIGN_IDENTITY="$GHOSTMAC_SIGN_IDENTITY"
+fi
+echo "    Using signing identity: $SIGN_IDENTITY"
 
 echo "==> Packaging .app bundles..."
 create_app_bundle "GhostMac" "com.ghostmac.controller" "$BIN_DIR/GhostMac"
