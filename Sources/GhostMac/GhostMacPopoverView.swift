@@ -892,60 +892,67 @@ struct GhostMacPopoverView: View {
     }
 
     private func permissionsChecklistCard(_ h: AgentHealth) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill")
                     .foregroundStyle(.orange)
-                Text("Action needed on \(client.displayHostName)")
-                    .font(.caption.weight(.semibold))
+                Text("Permissions needed on \(client.activeProfileName)")
+                    .font(.callout.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 if !h.screenRecordingGranted {
-                    Text("Missing: Screen & System Audio Recording (live video)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "record.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("System Settings › Privacy & Security › Screen & System Audio Recording")
+                                .font(.footnote.weight(.medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("Needed for live display and Gemini vision")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if !h.accessibilityGranted {
-                    Text("Missing: Accessibility (mouse & keyboard control)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "cursorarrow.click.2")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("System Settings › Privacy & Security › Accessibility")
+                                .font(.footnote.weight(.medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("Needed for mouse clicks, typing, and shortcuts")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("1. On \(client.displayHostName), open Apple menu → System Settings")
-                Text("2. Click Privacy & Security in the left sidebar (not top-level Accessibility)")
-                Text("3. Inside Privacy & Security, scroll down and click \(missingPaneNames(h))")
-                Text("4. Click the + button at the bottom of the list, choose Applications → GhostMacAgent, and toggle it ON")
+                Text("1. Open **System Settings** on \(client.activeProfileName) and click **Privacy & Security** in the sidebar.")
+                Text("2. Open each pane listed above, click **+**, choose **Applications › GhostMacAgent**, and click **Open**.")
+                Text("3. If GhostMacAgent is already listed, select it, click **–** to remove it, then **+** to re-add it.")
             }
-            .font(.caption2)
+            .font(.footnote)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-
-            Text("Already listed? Toggle GhostMacAgent OFF → ON (click Quit & Reopen if asked).")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(10)
+        .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.11))
+        .background(Color.orange.opacity(0.10))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.orange.opacity(0.32), lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func missingPaneNames(_ h: AgentHealth) -> String {
-        var panes: [String] = []
-        if !h.screenRecordingGranted { panes.append("Screen & System Audio Recording") }
-        if !h.accessibilityGranted { panes.append("Accessibility") }
-        return panes.joined(separator: " and ")
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func missingPermissionsText(_ h: AgentHealth) -> String {
