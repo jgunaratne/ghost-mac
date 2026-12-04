@@ -1,0 +1,436 @@
+import Foundation
+import GhostMacShared
+import UIKit
+import UserNotifications
+
+@MainActor
+final class RemoteClient: ObservableObject {
+    @Published var profiles: [MacProfile] = []
+    @Published var activeProfileId: UUID?
+
+    @Published var profileName: String
+    @Published var serverURL: String
+    @Published var token: String
+    @Published var model: String
+    @Published var autoApprove: Bool = false
+
+    @Published var isConnected = false
+    @Published var health: AgentHealth?
+    @Published var status: AgentStatusResponse?
+    @Published var fallbackImage: UIImage?
+    @Published var screenError: String?
+    @Published var connectionError: String?
+    @Published var feedbackMessage: String?
+    @Published var isSendingPrompt = false
+
+    let videoStream = H264VideoStreamClient()
+
+    private var pollTask: Task<Void, Never>?
+    private var lastNotifiedApprovalId: UUID?
+    private var lastObservedState: AgentRunState = .idle
+    private let session: URLSession
+    private let decoder: JSONDecoder
+
+    init() {
+        let defaults = UserDefaults.standard
+        var bundled: PairingPayload?
+        if let url = Bundle.main.url(forResource: "Defaults", withExtension: "json"),
+           let data = try? Data(contentsOf: url) {
+            bundled = try? JSONDecoder().decode(PairingPayload.self, from: data)
+        }
+
+        var loadedProfiles: [MacProfile] = []
+        if let data = defaults.data(forKey: "ios.ghostmac.profiles"),
+           let decoded = try? JSONDecoder().decode([MacProfile].self, from: data),
+           !decoded.isEmpty {
+            loadedProfiles = decoded
+        } else {
+            let savedURL = defaults.string(forKey: "ios.studio.serverURL") ?? ""
+            let initialURL = (!savedURL.isEmpty && savedURL != "http://\(StudioControlDefaults.defaultHost):\(StudioControlDefaults.defaultPort)")
+                ? savedURL
+                : (bundled?.serverURL ?? "http://\(StudioControlDefaults.defaultHost):\(StudioControlDefaults.defaultPort)")
+            let savedToken = defaults.string(forKey: "ios.studio.token") ?? ""
+            let initialToken = !savedToken.isEmpty ? savedToken : (bundled?.token ?? "")
+            let initialModel = defaults.string(forKey: "ios.studio.model") ?? bundled?.model ?? StudioControlDefaults.defaultModel
+            loadedProfiles = [
+                MacProfile(name: bundled?.name ?? "Work Mac", serverURL: initialURL, token: initialToken, model: initialModel)
+            ]
+        }
+
+        let savedActiveStr = defaults.string(forKey: "ios.ghostmac.activeProfileId") ?? ""
+        let active = loadedProfiles.first(where: { $0.id.uuidString == savedActiveStr }) ?? loadedProfiles[0]
+
+        self.profiles = loadedProfiles
+        self.activeProfileId = active.id
+        self.profileName = active.name
+        self.serverURL = active.serverURL
+        self.token = active.token.isEmpty ? (bundled?.token ?? "") : active.token
+        self.model = active.model
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 12
+        self.session = URLSession(configuration: cfg)
+
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        self.decoder = dec
+
+        persistProfiles()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    var activeProfileName: String {
+        let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? displayHostName : trimmed
+    }
+
+    private func persistProfiles() {
+        let defaults = UserDefaults.standard
+        if let data = try? JSONEncoder().encode(profiles) {
+            defaults.set(data, forKey: "ios.ghostmac.profiles")
+        }
+        if let activeProfileId {
+            defaults.set(activeProfileId.uuidString, forKey: "ios.ghostmac.activeProfileId")
+        }
+    }
+
+    func selectProfile(_ id: UUID) {
+        guard let target = profiles.first(where: { $0.id == id }) else { return }
+        activeProfileId = target.id
+        profileName = target.name
+        serverURL = target.serverURL
+        token = target.token
+        model = target.model
+        persistProfiles()
+
+        isConnected = false
+        health = nil
+        status = nil
+        fallbackImage = nil
+        screenError = nil
+        connectionError = nil
+        feedbackMessage = nil
+        lastNotifiedApprovalId = nil
+        lastObservedState = .idle
+
+        startPolling()
+    }
+
+    func addNewProfile(name: String, serverURL: String, token: String, model: String = StudioControlDefaults.defaultModel) {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanURL = StudioURLHelper.normalizeHTTPBase(serverURL)
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? StudioControlDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = MacProfile(
+            name: cleanName.isEmpty ? (URL(string: cleanURL)?.host ?? "Mac") : cleanName,
+            serverURL: cleanURL,
+            token: cleanToken,
+            model: cleanModel
+        )
+        profiles.append(profile)
+        persistProfiles()
+        selectProfile(profile.id)
+    }
+
+    func deleteProfile(_ id: UUID) {
+        guard profiles.count > 1 else { return }
+        profiles.removeAll { $0.id == id }
+        persistProfiles()
+        if activeProfileId == id, let first = profiles.first {
+            selectProfile(first.id)
+        }
+    }
+
+    private func handleNotifications(for newStatus: AgentStatusResponse) {
+        let needsApproval = newStatus.pendingApproval != nil
+        UNUserNotificationCenter.current().setBadgeCount(needsApproval ? 1 : 0) { _ in }
+
+        if let approval = newStatus.pendingApproval, approval.id != lastNotifiedApprovalId {
+            lastNotifiedApprovalId = approval.id
+            let content = UNMutableNotificationContent()
+            content.title = "GhostMac Needs Your Approval"
+            content.body = "\(approval.title) — \(approval.detail)"
+            content.sound = .default
+            let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+        } else if !needsApproval {
+            lastNotifiedApprovalId = nil
+        }
+
+        if lastObservedState == .running && newStatus.state == .idle,
+           let summary = newStatus.lastSummary, !summary.isEmpty {
+            let content = UNMutableNotificationContent()
+            content.title = "GhostMac Task Completed"
+            content.body = String(summary.prefix(160))
+            content.sound = .default
+            let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+        }
+        lastObservedState = newStatus.state
+    }
+
+    var normalizedBaseURL: String {
+        StudioURLHelper.normalizeHTTPBase(serverURL)
+    }
+
+    var displayHostName: String {
+        URL(string: normalizedBaseURL)?.host ?? serverURL
+    }
+
+    func saveSettings() {
+        let normalized = normalizedBaseURL
+        serverURL = normalized
+        let cleanName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? StudioControlDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let activeId = activeProfileId, let idx = profiles.firstIndex(where: { $0.id == activeId }) {
+            profiles[idx].name = cleanName.isEmpty ? displayHostName : cleanName
+            profiles[idx].serverURL = normalized
+            profiles[idx].token = cleanToken
+            profiles[idx].model = cleanModel
+        }
+        persistProfiles()
+    }
+
+    func applyPairingJSON(_ jsonString: String) -> Bool {
+        guard let data = jsonString.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(PairingPayload.self, from: data) else {
+            return false
+        }
+        let normalized = StudioURLHelper.normalizeHTTPBase(payload.serverURL)
+        if let existing = profiles.firstIndex(where: { StudioURLHelper.normalizeHTTPBase($0.serverURL) == normalized }) {
+            profiles[existing].token = payload.token
+            profiles[existing].model = payload.model
+            if let n = payload.name, !n.isEmpty {
+                profiles[existing].name = n
+            }
+            persistProfiles()
+            selectProfile(profiles[existing].id)
+        } else {
+            addNewProfile(
+                name: payload.name ?? (URL(string: normalized)?.host ?? "Mac"),
+                serverURL: normalized,
+                token: payload.token,
+                model: payload.model
+            )
+        }
+        return true
+    }
+
+    func startPolling() {
+        stopPolling()
+        videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshAll()
+                let isRunning = (self.status?.state == .running) || (self.health?.state == .running)
+                let intervalNs: UInt64 = isRunning ? 900_000_000 : 2_000_000_000
+                try? await Task.sleep(nanoseconds: intervalNs)
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+        videoStream.disconnect()
+    }
+
+    func refreshAll() async {
+        await fetchHealth()
+        if isConnected {
+            await fetchStatus()
+            if health?.screenRecordingGranted == true {
+                if !videoStream.isStreaming {
+                    videoStream.connectIfNeeded(httpBaseURL: normalizedBaseURL, token: token)
+                    await fetchFallbackScreen()
+                }
+            } else {
+                screenError = "Screen Recording not granted on \(displayHostName)."
+            }
+        }
+    }
+
+    private func makeRequest(path: String, method: String = "GET", body: Data? = nil) -> URLRequest? {
+        guard let url = URL(string: normalizedBaseURL + path) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return req
+    }
+
+    func fetchHealth() async {
+        guard let req = makeRequest(path: "/health") else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return }
+            if http.statusCode == 200 {
+                let h = try decoder.decode(AgentHealth.self, from: data)
+                self.health = h
+                if let remoteAuto = h.autoApprove {
+                    self.autoApprove = remoteAuto
+                }
+                self.isConnected = true
+                self.connectionError = nil
+            } else if http.statusCode == 401 {
+                self.isConnected = false
+                self.connectionError = "Auth token mismatch (401). Scan QR or update token."
+            } else {
+                self.isConnected = false
+                self.connectionError = "HTTP \(http.statusCode)"
+            }
+        } catch {
+            self.isConnected = false
+            self.connectionError = "Cannot reach \(displayHostName)"
+        }
+    }
+
+    func fetchStatus() async {
+        guard let req = makeRequest(path: "/status") else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                let decoded = try decoder.decode(AgentStatusResponse.self, from: data)
+                self.status = decoded
+                handleNotifications(for: decoded)
+            }
+        } catch {}
+    }
+
+    func fetchFallbackScreen() async {
+        guard let req = makeRequest(path: "/screen?width=720&quality=0.65") else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200, let img = UIImage(data: data) {
+                self.fallbackImage = img
+                self.screenError = nil
+            }
+        } catch {}
+    }
+
+    func sendPrompt(_ prompt: String) async {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isSendingPrompt = true
+        feedbackMessage = nil
+        defer { isSendingPrompt = false }
+
+        let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: StudioControlDefaults.defaultMaxSteps)
+        guard let body = try? JSONEncoder().encode(payload),
+              let req = makeRequest(path: "/prompt", method: "POST", body: body) else { return }
+
+        do {
+            let (data, _) = try await session.data(for: req)
+            if let res = try? decoder.decode(SimpleResponse.self, from: data) {
+                feedbackMessage = res.ok ? nil : res.message
+            }
+            await refreshAll()
+        } catch {
+            feedbackMessage = "Failed to send prompt: \(error.localizedDescription)"
+        }
+    }
+
+    func sendFollowUp(_ message: String, taskId: UUID? = nil) async {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isSendingPrompt = true
+        feedbackMessage = nil
+        defer { isSendingPrompt = false }
+
+        let payload = FollowUpRequest(taskId: taskId ?? status?.activeTaskId, message: trimmed)
+        guard let body = try? JSONEncoder().encode(payload),
+              let req = makeRequest(path: "/followup", method: "POST", body: body) else { return }
+
+        do {
+            let (data, _) = try await session.data(for: req)
+            if let res = try? decoder.decode(SimpleResponse.self, from: data) {
+                feedbackMessage = res.ok ? nil : res.message
+            }
+            await refreshAll()
+        } catch {
+            feedbackMessage = "Failed to send follow-up: \(error.localizedDescription)"
+        }
+    }
+
+    func sendApproval(id: UUID, approved: Bool, note: String? = nil) async {
+        let payload = ApprovalDecisionRequest(approvalId: id, approved: approved, note: note)
+        guard let body = try? JSONEncoder().encode(payload),
+              let req = makeRequest(path: "/approve", method: "POST", body: body) else { return }
+        _ = try? await session.data(for: req)
+        await refreshAll()
+    }
+
+    func createSchedule(name: String, prompt: String, intervalMinutes: Int) async {
+        let payload = ScheduleCreateRequest(name: name, prompt: prompt, intervalMinutes: intervalMinutes)
+        guard let body = try? JSONEncoder().encode(payload),
+              let req = makeRequest(path: "/schedules", method: "POST", body: body) else { return }
+        _ = try? await session.data(for: req)
+        await refreshAll()
+    }
+
+    func toggleSchedule(id: UUID, enabled: Bool) async {
+        let payload = ScheduleToggleRequest(id: id, enabled: enabled)
+        guard let body = try? JSONEncoder().encode(payload),
+              let req = makeRequest(path: "/schedules/toggle", method: "POST", body: body) else { return }
+        _ = try? await session.data(for: req)
+        await refreshAll()
+    }
+
+    func deleteSchedule(id: UUID) async {
+        guard let req = makeRequest(path: "/schedules?id=\(id.uuidString)", method: "DELETE") else { return }
+        _ = try? await session.data(for: req)
+        await refreshAll()
+    }
+
+    func stopTask() async {
+        guard let req = makeRequest(path: "/stop", method: "POST") else { return }
+        _ = try? await session.data(for: req)
+        await refreshAll()
+    }
+
+    func sendInput(_ input: ManualInputRequest) async {
+        guard let body = try? JSONEncoder().encode(input),
+              let req = makeRequest(path: "/input", method: "POST", body: body) else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode != 200,
+               let res = try? decoder.decode(SimpleResponse.self, from: data) {
+                feedbackMessage = res.message
+            }
+        } catch {
+            feedbackMessage = "Input failed: \(error.localizedDescription)"
+        }
+    }
+
+    func pushRemoteConfig(apiKey: String?, model: String, autoApprove: Bool? = nil) async -> String {
+        saveSettings()
+        videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        let keyToSend = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? apiKey : nil
+        let payload = ConfigUpdateRequest(apiKey: keyToSend, model: model, autoApprove: autoApprove ?? self.autoApprove)
+        guard let body = try? JSONEncoder().encode(payload),
+              let req = makeRequest(path: "/config", method: "POST", body: body) else {
+            return "Invalid server URL"
+        }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                await fetchHealth()
+                return "Saved to \(displayHostName)"
+            }
+            if let res = try? decoder.decode(SimpleResponse.self, from: data) {
+                return res.message
+            }
+            return "Failed to save remote config"
+        } catch {
+            return "Could not reach \(displayHostName)"
+        }
+    }
+}

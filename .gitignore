@@ -1,0 +1,19 @@
+# SwiftPM & Xcode build outputs
+.build/
+.swiftpm/
+build/
+iOS/GhostMac/build/
+iOS/GhostMac/*.xcodeproj/
+DerivedData/
+*.xcuserdata
+*.xcuserstate
+
+# Secrets & local runtime config (NEVER commit)
+iOS/GhostMac/Resources/Defaults.json
+.ghostmac-token
+agent-config.json
+tasks.json
+schedules.json
+
+# macOS clutter
+.DS_Store

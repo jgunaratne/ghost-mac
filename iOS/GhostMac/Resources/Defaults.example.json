@@ -1,0 +1,6 @@
+{
+  "name": "My Mac",
+  "serverURL": "https://your-mac.example.com",
+  "token": "REPLACE_WITH_YOUR_GHOSTMAC_TOKEN",
+  "model": "gemini-4-neon"
+}

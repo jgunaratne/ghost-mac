@@ -1,0 +1,969 @@
+import GhostMacShared
+import SwiftUI
+
+struct ContentView: View {
+    @ObservedObject var client: RemoteClient
+    @ObservedObject var videoStream: H264VideoStreamClient
+    @StateObject private var speech = SpeechRecognizer()
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var selectedTab = 0
+    @State private var selectedTaskId: UUID?
+    @State private var showScreenDrawer = true
+
+    @State private var promptText = ""
+    @State private var showSettings = false
+    @State private var showFullscreen = false
+    @State private var showQRScanner = false
+    @State private var apiKeyDraft = ""
+    @State private var settingsFeedback: String?
+
+    @State private var interactMode = false
+    @State private var rightClickNext = false
+    @State private var manualTypeText = ""
+    @State private var lastTapPoint: CGPoint?
+
+    // New schedule sheet
+    @State private var showNewSchedule = false
+    @State private var schedName = ""
+    @State private var schedPrompt = ""
+    @State private var schedIntervalMinutes = 60
+
+    var isRunning: Bool {
+        let st = client.status?.state ?? client.health?.state
+        return st == .running || st == .awaitingApproval
+    }
+
+    var activeTask: StudioTaskRecord? {
+        let targetId = selectedTaskId ?? client.status?.activeTaskId
+        if let targetId, let found = client.status?.tasks.first(where: { $0.id == targetId }) {
+            return found
+        }
+        return client.status?.tasks.first
+    }
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            agentTab
+                .tabItem {
+                    Label("Agent", systemImage: "sparkles.tv")
+                }
+                .tag(0)
+
+            tasksTab
+                .tabItem {
+                    Label("Tasks", systemImage: "checklist")
+                }
+                .badge(client.status?.pendingApproval != nil ? "!" : nil)
+                .tag(1)
+
+            schedulesTab
+                .tabItem {
+                    Label("Schedules", systemImage: "clock.arrow.2.circlepath")
+                }
+                .tag(2)
+        }
+        .sheet(isPresented: $showSettings) {
+            settingsSheet
+        }
+        .fullScreenCover(isPresented: $showFullscreen) {
+            fullscreenDisplay
+        }
+        .onAppear {
+            client.startPolling()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                client.startPolling()
+            } else if phase == .background {
+                speech.stop()
+                client.stopPolling()
+            }
+        }
+    }
+
+    // MARK: - Tab 1: Live Agent (Muse-style)
+
+    private var agentTab: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                if let approval = client.status?.pendingApproval {
+                    approvalCard(approval)
+                }
+
+                if showScreenDrawer {
+                    displayCard
+                    if interactMode && client.isConnected {
+                        manualControlBar
+                    }
+                }
+
+                if let h = client.health, (!h.screenRecordingGranted || !h.accessibilityGranted) {
+                    permissionsBanner(h)
+                }
+
+                threadAndActivityView
+
+                if let msg = client.feedbackMessage ?? speech.errorMessage, !msg.isEmpty {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                promptBar
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .navigationTitle(client.activeProfileName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Menu {
+                        ForEach(client.profiles) { profile in
+                            Button {
+                                client.selectProfile(profile.id)
+                            } label: {
+                                if profile.id == client.activeProfileId {
+                                    Label(profile.name, systemImage: "checkmark")
+                                } else {
+                                    Text(profile.name)
+                                }
+                            }
+                        }
+                        Divider()
+                        Button {
+                            client.addNewProfile(name: "Home Mac", serverURL: "http://macmini.local:7821", token: client.token)
+                            showSettings = true
+                        } label: {
+                            Label("Add Mac…", systemImage: "plus")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(client.activeProfileName)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(client.isConnected ? (isRunning ? Color.blue : Color.green) : Color.red)
+                            .frame(width: 9, height: 9)
+                        Text(videoStream.isStreaming ? "H.264" : (client.isConnected ? "Online" : "Offline"))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 12) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showScreenDrawer.toggle()
+                            }
+                        } label: {
+                            Image(systemName: showScreenDrawer ? "rectangle.compress.vertical" : "display")
+                        }
+                        Button {
+                            showSettings = true
+                            settingsFeedback = nil
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func approvalCard(_ approval: PendingApproval) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "shield.lefthalf.filled.badge.checkmark")
+                    .foregroundStyle(.orange)
+                Text("Approval Needed: \(approval.title)")
+                    .font(.subheadline.weight(.semibold))
+            }
+            Text(approval.detail)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(4)
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await client.sendApproval(id: approval.id, approved: true) }
+                } label: {
+                    Label("Continue", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .controlSize(.small)
+
+                Button {
+                    Task { await client.sendApproval(id: approval.id, approved: false) }
+                } label: {
+                    Label("Deny", systemImage: "xmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .controlSize(.small)
+
+                Button {
+                    showScreenDrawer = true
+                    interactMode = true
+                } label: {
+                    Image(systemName: "hand.tap")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.orange.opacity(0.45), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func permissionsBanner(_ h: AgentHealth) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Permissions needed on \(client.displayHostName)", systemImage: "hand.raised.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.orange)
+            Text("On \(client.displayHostName), open System Settings → Privacy & Security and enable /Applications/GhostMacAgent.app in:")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            if !h.screenRecordingGranted {
+                Text("• Screen & System Audio Recording (live video & Gemini vision)")
+                    .font(.caption2)
+            }
+            if !h.accessibilityGranted {
+                Text("• Accessibility (mouse & keyboard control)")
+                    .font(.caption2)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var threadAndActivityView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(activeTask?.title ?? "Gemini Neon")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                if let task = activeTask {
+                    statePill(task.state)
+                }
+            }
+
+            if let task = activeTask, (!task.messages.isEmpty || !task.logs.isEmpty) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(task.messages) { msg in
+                            HStack {
+                                if msg.role == "user" { Spacer(minLength: 36) }
+                                Text(msg.text)
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(msg.role == "user" ? Color.accentColor : Color(.tertiarySystemBackground))
+                                    .foregroundStyle(msg.role == "user" ? .white : .primary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                                if msg.role != "user" { Spacer(minLength: 24) }
+                            }
+                        }
+
+                        if !task.logs.isEmpty {
+                            DisclosureGroup("Steps (\(task.logs.count))") {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(task.logs.suffix(20)) { entry in
+                                        HStack(alignment: .top, spacing: 6) {
+                                            Image(systemName: icon(for: entry.kind))
+                                                .font(.caption2)
+                                                .foregroundStyle(color(for: entry.kind))
+                                                .frame(width: 14)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(entry.title)
+                                                    .font(.caption.weight(.medium))
+                                                if let detail = entry.detail, !detail.isEmpty {
+                                                    Text(detail)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                                .padding(.top, 4)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                        }
+                    }
+                    .padding(10)
+                }
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else {
+                ContentUnavailableView(
+                    "Ready for Gemini Neon",
+                    systemImage: "sparkles.tv",
+                    description: Text("Speak or type a goal below — your Mac will work on it in the background even if you close this app.")
+                )
+            }
+        }
+    }
+
+    // MARK: - Tab 2: Task Inbox
+
+    private var tasksTab: some View {
+        NavigationStack {
+            Group {
+                if let tasks = client.status?.tasks, !tasks.isEmpty {
+                    List(tasks) { task in
+                        Button {
+                            selectedTaskId = task.id
+                            selectedTab = 0
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(task.title)
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    statePill(task.state)
+                                }
+                                if let summary = task.lastSummary, !summary.isEmpty {
+                                    Text(summary)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Text("\(task.messages.count) msgs • \(task.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "No Tasks Yet",
+                        systemImage: "checklist",
+                        description: Text("Tasks you send to Gemini Neon will appear here so you can review results or send follow-ups anytime.")
+                    )
+                }
+            }
+            .navigationTitle("Task Inbox")
+            .refreshable {
+                await client.refreshAll()
+            }
+        }
+    }
+
+    // MARK: - Tab 3: Recurring Schedules
+
+    private var schedulesTab: some View {
+        NavigationStack {
+            Group {
+                if let schedules = client.status?.schedules, !schedules.isEmpty {
+                    List {
+                        ForEach(schedules) { sched in
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(sched.name)
+                                        .font(.headline)
+                                    Text(sched.prompt)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                    HStack(spacing: 8) {
+                                        Text("Every \(formatInterval(sched.intervalMinutes))")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.blue)
+                                        if let next = sched.nextRunAt, sched.enabled {
+                                            Text("Next: \(next.formatted(date: .omitted, time: .shortened))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { sched.enabled },
+                                    set: { newVal in
+                                        Task { await client.toggleSchedule(id: sched.id, enabled: newVal) }
+                                    }
+                                ))
+                                .labelsHidden()
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .onDelete { offsets in
+                            for idx in offsets {
+                                let id = schedules[idx].id
+                                Task { await client.deleteSchedule(id: id) }
+                            }
+                        }
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "No Scheduled Tasks",
+                        systemImage: "clock.arrow.2.circlepath",
+                        description: Text("Tap + to schedule recurring autonomous tasks on this Mac.")
+                    )
+                }
+            }
+            .navigationTitle("Schedules")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        schedName = ""
+                        schedPrompt = ""
+                        schedIntervalMinutes = 60
+                        showNewSchedule = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .sheet(isPresented: $showNewSchedule) {
+                NavigationStack {
+                    Form {
+                        Section("Task Details") {
+                            TextField("Name (e.g. Morning Summary)", text: $schedName)
+                            TextField("Prompt for Gemini Neon…", text: $schedPrompt, axis: .vertical)
+                                .lineLimit(3...6)
+                        }
+                        Section("Repeat Interval") {
+                            Picker("Run every", selection: $schedIntervalMinutes) {
+                                Text("15 minutes").tag(15)
+                                Text("30 minutes").tag(30)
+                                Text("1 hour").tag(60)
+                                Text("6 hours").tag(360)
+                                Text("12 hours").tag(720)
+                                Text("24 hours").tag(1440)
+                            }
+                        }
+                    }
+                    .navigationTitle("New Schedule")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showNewSchedule = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") {
+                                let p = schedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !p.isEmpty else { return }
+                                showNewSchedule = false
+                                Task {
+                                    await client.createSchedule(name: schedName, prompt: p, intervalMinutes: schedIntervalMinutes)
+                                }
+                            }
+                            .disabled(schedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Live Display & Direct Control
+
+    private var displayCard: some View {
+        ZStack(alignment: .topTrailing) {
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color.black)
+                .frame(height: 225)
+                .overlay {
+                    ZStack {
+                        H264DisplayView(streamClient: videoStream)
+                            .clipShape(RoundedRectangle(cornerRadius: 13))
+                            .opacity(videoStream.isStreaming ? 1 : 0)
+
+                        if !videoStream.isStreaming {
+                            if let img = client.fallbackImage {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                            } else {
+                                VStack(spacing: 8) {
+                                    Image(systemName: client.isConnected ? "display" : "wifi.slash")
+                                        .font(.title)
+                                        .foregroundStyle(.secondary)
+                                    Text(client.connectionError ?? client.screenError ?? videoStream.lastError ?? "Connecting to \(client.displayHostName)…")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                        .padding(.horizontal)
+                                }
+                            }
+                        }
+
+                        if interactMode {
+                            GeometryReader { geo in
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { location in
+                                        handleTap(location: location, size: geo.size)
+                                    }
+                                if let pt = lastTapPoint {
+                                    Circle()
+                                        .stroke(Color.cyan, lineWidth: 2.5)
+                                        .frame(width: 28, height: 28)
+                                        .position(pt)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                        }
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(interactMode ? Color.cyan : Color.clear, lineWidth: 2)
+                )
+                .onTapGesture {
+                    if !interactMode && (videoStream.isStreaming || client.fallbackImage != nil) {
+                        showFullscreen = true
+                    }
+                }
+
+            HStack(spacing: 6) {
+                Button {
+                    interactMode.toggle()
+                    if !interactMode { rightClickNext = false }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: interactMode ? "hand.tap.fill" : "hand.tap")
+                            .font(.caption2)
+                        Text(interactMode ? "CONTROL ON" : "Control")
+                            .font(.caption2.bold().monospaced())
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(interactMode ? Color.cyan : Color.black.opacity(0.6))
+                    .foregroundStyle(interactMode ? .black : .white)
+                    .clipShape(Capsule())
+                }
+
+                if isRunning {
+                    Button {
+                        Task { await client.stopTask() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.fill")
+                                .font(.caption2)
+                            Text("STOP")
+                                .font(.caption2.bold().monospaced())
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.red.opacity(0.9))
+                        .clipShape(Capsule())
+                    }
+                }
+
+                Button {
+                    showFullscreen = true
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.black.opacity(0.55))
+                        .clipShape(Circle())
+                }
+            }
+            .padding(10)
+        }
+    }
+
+    private var fullscreenDisplay: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            GeometryReader { geo in
+                ZStack {
+                    if videoStream.isStreaming {
+                        H264DisplayView(streamClient: videoStream)
+                    } else if let img = client.fallbackImage {
+                        Image(uiImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                    }
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { location in
+                            handleTap(location: location, size: geo.size)
+                        }
+                    if let pt = lastTapPoint {
+                        Circle()
+                            .stroke(Color.cyan, lineWidth: 3)
+                            .frame(width: 34, height: 34)
+                            .position(pt)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .ignoresSafeArea()
+
+            VStack(spacing: 10) {
+                Button {
+                    showFullscreen = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                Button {
+                    rightClickNext.toggle()
+                } label: {
+                    Text(rightClickNext ? "R-Click ✓" : "R-Click")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(rightClickNext ? Color.cyan : Color.black.opacity(0.6))
+                        .foregroundStyle(rightClickNext ? .black : .white)
+                        .clipShape(Capsule())
+                }
+            }
+            .padding()
+        }
+    }
+
+    private var manualControlBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("Type directly onto \(client.displayHostName)…", text: $manualTypeText)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.send)
+                    .onSubmit { sendManualText(pressEnter: true) }
+                Button("Type") { sendManualText(pressEnter: false) }
+                    .buttonStyle(.bordered)
+                    .disabled(manualTypeText.isEmpty)
+                Button("⏎") {
+                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["return"])) }
+                }
+                .buttonStyle(.bordered)
+            }
+
+            HStack(spacing: 8) {
+                Button(rightClickNext ? "Right-Click ✓" : "Right-Click") {
+                    rightClickNext.toggle()
+                }
+                .buttonStyle(.bordered)
+                .tint(rightClickNext ? .cyan : .secondary)
+                .controlSize(.small)
+
+                Button("Esc") {
+                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("⌘Space") {
+                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("↑") {
+                    Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("↓") {
+                    Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.cyan.opacity(0.1))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var promptBar: some View {
+        HStack(spacing: 6) {
+            Button {
+                speech.toggleRecording { text in
+                    promptText = text
+                }
+            } label: {
+                Image(systemName: speech.isRecording ? "mic.fill" : "mic")
+                    .foregroundStyle(speech.isRecording ? .white : .primary)
+                    .padding(8)
+                    .background(speech.isRecording ? Color.red : Color(.secondarySystemBackground))
+                    .clipShape(Circle())
+            }
+            .disabled(!client.isConnected)
+
+            TextField(activeTask != nil ? "Follow up or speak a task…" : "Tell Gemini Neon what to do…", text: $promptText)
+                .textFieldStyle(.roundedBorder)
+                .submitLabel(.send)
+                .disabled(!client.isConnected || client.isSendingPrompt)
+                .onSubmit { submitPrompt(newTask: false) }
+
+            if isRunning {
+                Button {
+                    Task { await client.stopTask() }
+                } label: {
+                    Image(systemName: "stop.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+            } else {
+                Button {
+                    submitPrompt(newTask: false)
+                } label: {
+                    Image(systemName: "paperplane.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+
+                if activeTask != nil {
+                    Button {
+                        submitPrompt(newTask: true)
+                    } label: {
+                        Image(systemName: "plus.bubble")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                }
+            }
+        }
+    }
+
+    // MARK: - Settings
+
+    private var settingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Saved Macs") {
+                    ForEach(client.profiles) { profile in
+                        Button {
+                            client.selectProfile(profile.id)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(profile.name)
+                                        .foregroundStyle(.primary)
+                                    Text(profile.serverURL)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if profile.id == client.activeProfileId {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        for idx in offsets where client.profiles.count > 1 {
+                            client.deleteProfile(client.profiles[idx].id)
+                        }
+                    }
+
+                    Button {
+                        client.addNewProfile(name: "Home Mac", serverURL: "http://macmini.local:7821", token: client.token)
+                        settingsFeedback = "Added Home Mac — update its URL & token below."
+                    } label: {
+                        Label("Add Another Mac", systemImage: "plus.circle")
+                    }
+
+                    Button {
+                        showQRScanner = true
+                    } label: {
+                        Label("Scan Pairing QR Code", systemImage: "qrcode.viewfinder")
+                    }
+                }
+
+                Section("Selected Mac Connection") {
+                    TextField("Name (e.g. Work Mac, Home Mac)", text: $client.profileName)
+                    TextField("http://studio.local:7821 or https://...", text: $client.serverURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Shared Bearer Token", text: $client.token)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+
+                Section("Gemini Neon") {
+                    TextField("Model", text: $client.model)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField(client.health?.hasApiKey == true ? "•••••••• (configured)" : "Gemini API Key", text: $apiKeyDraft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Toggle("Auto-approve actions", isOn: Binding(
+                        get: { client.autoApprove },
+                        set: { newValue in
+                            client.autoApprove = newValue
+                            Task {
+                                _ = await client.pushRemoteConfig(apiKey: nil, model: client.model, autoApprove: newValue)
+                            }
+                        }
+                    ))
+                }
+
+                if let settingsFeedback {
+                    Section {
+                        Text(settingsFeedback)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { showSettings = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task {
+                            let msg = await client.pushRemoteConfig(apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft, model: client.model)
+                            settingsFeedback = msg
+                            if msg.hasPrefix("Saved") { apiKeyDraft = "" }
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showQRScanner) {
+                NavigationStack {
+                    QRScannerView { code in
+                        showQRScanner = false
+                        if client.applyPairingJSON(code) {
+                            settingsFeedback = "Paired with \(client.displayHostName)!"
+                        } else {
+                            settingsFeedback = "Invalid pairing QR code."
+                        }
+                    }
+                    .navigationTitle("Scan QR Code")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showQRScanner = false }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func handleTap(location: CGPoint, size: CGSize) {
+        let dw = client.health?.displayWidth ?? 1440
+        let dh = client.health?.displayHeight ?? 2560
+        guard let norm = DisplayCoordinateMapper.normalize(
+            pointX: location.x,
+            pointY: location.y,
+            viewWidth: size.width,
+            viewHeight: size.height,
+            displayWidth: dw,
+            displayHeight: dh
+        ) else { return }
+
+        lastTapPoint = location
+        let action = rightClickNext ? "right_click" : "click"
+        rightClickNext = false
+        Task {
+            await client.sendInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            if lastTapPoint == location {
+                lastTapPoint = nil
+            }
+        }
+    }
+
+    private func sendManualText(pressEnter: Bool) {
+        let text = manualTypeText
+        guard !text.isEmpty else { return }
+        manualTypeText = ""
+        Task {
+            await client.sendInput(ManualInputRequest(action: "type", text: text, pressEnter: pressEnter))
+        }
+    }
+
+    private func submitPrompt(newTask: Bool) {
+        speech.stop()
+        let text = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        promptText = ""
+        Task {
+            if !newTask, let tid = activeTask?.id {
+                await client.sendFollowUp(text, taskId: tid)
+            } else {
+                selectedTaskId = nil
+                await client.sendPrompt(text)
+            }
+        }
+    }
+
+    private func statePill(_ state: AgentRunState) -> some View {
+        let (label, col): (String, Color) = {
+            switch state {
+            case .running: return ("Running", .blue)
+            case .awaitingApproval: return ("Approval", .orange)
+            case .error: return ("Error", .red)
+            case .stopping: return ("Stopping", .secondary)
+            case .idle: return ("Done", .green)
+            }
+        }()
+        return Text(label)
+            .font(.caption2.bold())
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(col.opacity(0.16))
+            .foregroundStyle(col)
+            .clipShape(Capsule())
+    }
+
+    private func formatInterval(_ minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes)m" }
+        let hrs = minutes / 60
+        return hrs == 1 ? "1 hr" : "\(hrs) hrs"
+    }
+
+    private func icon(for kind: LogEntryKind) -> String {
+        switch kind {
+        case .info: return "info.circle"
+        case .thought: return "sparkles"
+        case .action: return "cursorarrow.click.2"
+        case .result: return "checkmark.circle.fill"
+        case .error: return "xmark.octagon.fill"
+        }
+    }
+
+    private func color(for kind: LogEntryKind) -> Color {
+        switch kind {
+        case .info: return .secondary
+        case .thought: return .purple
+        case .action: return .blue
+        case .result: return .green
+        case .error: return .red
+        }
+    }
+}
