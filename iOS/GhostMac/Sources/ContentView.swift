@@ -596,7 +596,7 @@ struct ContentView: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 36)
-                        .foregroundStyle(interactMode ? .white : .primary)
+                        .foregroundStyle(.white)
                         .ghostGlassCapsule(interactive: true, tint: interactMode ? .accentColor : nil)
                     }
                     .accessibilityLabel(interactMode ? "Direct screen control enabled" : "Enable direct screen control")
@@ -623,7 +623,8 @@ struct ContentView: View {
                         showQuickFill = true
                     } label: {
                         Image(systemName: "key.fill")
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true)
                     }
@@ -633,7 +634,8 @@ struct ContentView: View {
                         showFullscreen = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true)
                     }
@@ -679,6 +681,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.headline.weight(.semibold))
+                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true)
                     }
@@ -688,6 +691,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "key.fill")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true)
                     }
@@ -697,9 +701,9 @@ struct ContentView: View {
                     } label: {
                         Text(rightClickNext ? "R-Click ✓" : "R-Click")
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
-                            .foregroundStyle(rightClickNext ? .white : .primary)
                             .ghostGlassCapsule(interactive: true, tint: rightClickNext ? .accentColor : nil)
                     }
                     .accessibilityLabel(rightClickNext ? "Right click armed for next tap" : "Arm right click for next tap")
@@ -725,6 +729,7 @@ struct ContentView: View {
                     HStack(spacing: 6) {
                         Button("Type") { sendManualText(pressEnter: false) }
                             .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.primary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
                             .ghostGlassCapsule(interactive: true)
@@ -734,6 +739,7 @@ struct ContentView: View {
                             Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["return"])) }
                         }
                         .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .frame(minWidth: 44, minHeight: 36)
                         .ghostGlassCapsule(interactive: true)
                         .accessibilityLabel("Press Return key")
