@@ -22,12 +22,16 @@ struct GhostMacApp: App {
                     Text("!")
                         .font(.caption2.bold())
                 }
+                .accessibilityLabel("GhostMac: approval needed")
             } else if !client.isConnected {
                 Image(systemName: "display.trianglebadge.exclamationmark")
+                    .accessibilityLabel("GhostMac: offline")
             } else if client.status?.state == .running {
                 Image(systemName: "sparkles.tv.fill")
+                    .accessibilityLabel("GhostMac: task running")
             } else {
                 Image(systemName: "display")
+                    .accessibilityLabel("GhostMac: connected")
             }
         }
         .menuBarExtraStyle(.window)

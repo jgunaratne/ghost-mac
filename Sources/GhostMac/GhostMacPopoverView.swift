@@ -80,9 +80,10 @@ struct GhostMacPopoverView: View {
                     .fill(statusColor.opacity(0.16))
                     .frame(width: 28, height: 28)
                 Image(systemName: client.isConnected ? (isRunning ? "sparkles" : "desktopcomputer") : "wifi.slash")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(statusColor)
             }
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
                 Menu {
@@ -116,6 +117,8 @@ struct GhostMacPopoverView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .accessibilityLabel("Active Mac: \(client.activeProfileName)")
+                .accessibilityHint("Switch between saved Macs or add a new Mac")
 
                 Text(headerSubtitle)
                     .font(.footnote)
@@ -129,20 +132,14 @@ struct GhostMacPopoverView: View {
                     Button {
                         Task { await client.stopTask() }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 9))
-                            Text("Stop")
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color.red.opacity(0.9))
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
+                        Label("Stop", systemImage: "stop.fill")
+                            .font(.footnote.weight(.semibold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
                     .help("Stop running Gemini Neon task")
+                    .accessibilityLabel("Stop running Gemini Neon task")
                 }
 
                 if !showSettings {
@@ -170,6 +167,7 @@ struct GhostMacPopoverView: View {
                     showPairingQR = false
                     settingsFeedback = nil
                 }
+                .keyboardShortcut(",", modifiers: .command)
             }
         }
     }
@@ -177,13 +175,13 @@ struct GhostMacPopoverView: View {
     private func toolbarIconButton(systemName: String, isActive: Bool = false, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(isActive ? Color.accentColor : .primary)
                 .frame(width: 28, height: 28)
                 .background(isActive ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.07))
                 .clipShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .help(help)
         .accessibilityLabel(help)
     }
@@ -271,9 +269,10 @@ struct GhostMacPopoverView: View {
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
+                .keyboardShortcut("r", modifiers: .command)
+                .accessibilityLabel("Refresh connection and status")
 
                 Spacer()
 
@@ -286,9 +285,9 @@ struct GhostMacPopoverView: View {
                 } label: {
                     Text("Quit GhostMac")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
+                .keyboardShortcut("q", modifiers: .command)
             }
             .padding(.top, 2)
         }
@@ -316,10 +315,10 @@ struct GhostMacPopoverView: View {
                             } else if !client.isConnected {
                                 VStack(spacing: 8) {
                                     Image(systemName: "wifi.slash")
-                                        .font(.system(size: 24))
+                                        .font(.title2)
                                         .foregroundStyle(.secondary)
                                     Text("Waiting for \(client.activeProfileName)…")
-                                        .font(.caption)
+                                        .font(.callout)
                                         .foregroundStyle(.secondary)
                                 }
                             } else {
@@ -366,12 +365,13 @@ struct GhostMacPopoverView: View {
                             .fill(Color.green)
                             .frame(width: 6, height: 6)
                         Text("LIVE")
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .font(.caption2.weight(.semibold))
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.ultraThinMaterial)
                     .clipShape(Capsule())
+                    .accessibilityLabel("Live video stream active")
                 }
 
                 Spacer()
@@ -384,9 +384,9 @@ struct GhostMacPopoverView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: interactMode ? "cursorarrow.click.2" : "eye")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.caption.weight(.medium))
                         Text(interactMode ? "Interactive" : "View Only")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.caption.weight(.medium))
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -396,19 +396,24 @@ struct GhostMacPopoverView: View {
                     )
                     .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .help("Toggle direct click, typing & scroll control")
+                .accessibilityLabel(interactMode ? "Interactive control enabled" : "View only mode")
+                .accessibilityHint("Toggle direct click, typing, and scroll control on \(client.activeProfileName)")
             }
             .padding(10)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Live display of \(client.activeProfileName)")
     }
 
     private var promptInputBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "sparkles")
-                .font(.system(size: 12, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
+                .accessibilityHidden(true)
 
             TextField(
                 client.status?.activeTaskId != nil ? "Follow up with Gemini Neon…" : "Ask Gemini Neon to do something…",
@@ -480,11 +485,11 @@ struct GhostMacPopoverView: View {
                 Image(systemName: "shield.lefthalf.filled.badge.checkmark")
                     .foregroundStyle(.orange)
                 Text("Approval Needed: \(approval.title)")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(approval.detail)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.footnote.monospaced())
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -619,7 +624,7 @@ struct GhostMacPopoverView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Saved Macs")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
@@ -627,7 +632,7 @@ struct GhostMacPopoverView: View {
                         settingsFeedback = "Added Home Mac — update its URL & token below."
                     } label: {
                         Label("Add Mac", systemImage: "plus")
-                            .font(.caption)
+                            .font(.footnote)
                     }
                     .controlSize(.small)
 
@@ -639,6 +644,7 @@ struct GhostMacPopoverView: View {
                         }
                         .controlSize(.small)
                         .help("Remove this Mac")
+                        .accessibilityLabel("Remove \(client.activeProfileName)")
                     }
                 }
 
@@ -650,14 +656,15 @@ struct GhostMacPopoverView: View {
                                     client.selectProfile(profile.id)
                                 } label: {
                                     Text(profile.name)
-                                        .font(.system(size: 11.5, weight: profile.id == client.activeProfileId ? .semibold : .regular))
+                                        .font(.footnote.weight(profile.id == client.activeProfileId ? .semibold : .regular))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(profile.id == client.activeProfileId ? Color.accentColor : Color.primary.opacity(0.07))
                                         .foregroundStyle(profile.id == client.activeProfileId ? .white : .primary)
                                         .clipShape(Capsule())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Select \(profile.name)")
                             }
                         }
                     }
