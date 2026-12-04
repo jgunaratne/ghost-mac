@@ -1,0 +1,231 @@
+import AppKit
+import GhostMacShared
+import SwiftUI
+
+struct GhostMacSettingsView: View {
+    @ObservedObject var client: GhostMacClient
+    @Environment(\.dismiss) private var dismiss
+    @State private var apiKeyDraft = ""
+    @State private var showPairingQR = false
+    @State private var settingsFeedback: String?
+    @State private var isSaving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Header
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("GhostMac Settings")
+                        .font(.title3.weight(.semibold))
+                    Text("Manage saved Macs, Gemini Neon configuration, and iOS pairing.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            // Saved Macs section
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Saved Macs")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary.opacity(0.85))
+                    Spacer()
+                    Button {
+                        client.addNewProfile(name: "Home Mac", serverURL: "http://macmini.local:7821", token: client.token)
+                        settingsFeedback = "Added Home Mac — update its URL & token below."
+                    } label: {
+                        Label("Add Mac", systemImage: "plus")
+                            .font(.footnote)
+                    }
+                    .controlSize(.small)
+
+                    if client.profiles.count > 1, let activeId = client.activeProfileId {
+                        Button(role: .destructive) {
+                            client.deleteProfile(activeId)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .controlSize(.small)
+                        .help("Remove this Mac")
+                        .accessibilityLabel("Remove \(client.activeProfileName)")
+                    }
+                }
+
+                if client.profiles.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(client.profiles) { profile in
+                                Button {
+                                    client.selectProfile(profile.id)
+                                    settingsFeedback = nil
+                                } label: {
+                                    Text(profile.name)
+                                        .font(.footnote.weight(profile.id == client.activeProfileId ? .semibold : .regular))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(profile.id == client.activeProfileId ? Color.accentColor : Color.primary.opacity(0.08))
+                                        .foregroundStyle(profile.id == client.activeProfileId ? .white : .primary)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Select \(profile.name)")
+                            }
+                        }
+                    }
+                }
+
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
+                    GridRow {
+                        Text("Name")
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(width: 62, alignment: .trailing)
+                        TextField("Work Mac / Home Mac", text: $client.profileName)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Mac display name")
+                    }
+                    GridRow {
+                        Text("Server")
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(width: 62, alignment: .trailing)
+                        TextField("http://your-mac.local:7821 or https://...", text: $client.serverURL)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Server URL")
+                    }
+                    GridRow {
+                        Text("Token")
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(width: 62, alignment: .trailing)
+                        SecureField("Shared bearer token", text: $client.token)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Shared bearer token")
+                    }
+                    GridRow {
+                        Text("Model")
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(width: 62, alignment: .trailing)
+                        TextField("gemini-4-neon", text: $client.model)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Gemini model name")
+                    }
+                    GridRow {
+                        Text("API Key")
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(width: 62, alignment: .trailing)
+                        SecureField(
+                            client.health?.hasApiKey == true ? "•••••••• (saved on Mac)" : "Paste Gemini API key",
+                            text: $apiKeyDraft
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Gemini API key")
+                    }
+                }
+
+                Divider()
+                    .opacity(0.6)
+
+                Toggle(isOn: Binding(
+                    get: { client.autoApprove },
+                    set: { newValue in
+                        client.autoApprove = newValue
+                        Task {
+                            _ = await client.pushRemoteConfig(apiKey: nil, model: client.model, autoApprove: newValue)
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto-approve actions")
+                            .font(.callout.weight(.medium))
+                        Text("Run shell commands & agent actions without pausing for confirmation")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+            .padding(14)
+            .background(Color.primary.opacity(0.035))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.primary.opacity(0.09), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if showPairingQR {
+                VStack(spacing: 8) {
+                    if let qr = client.pairingQRCodeImage() {
+                        Image(nsImage: qr)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 156, height: 156)
+                            .padding(8)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .accessibilityLabel("QR code to pair GhostMac iOS app with \(client.activeProfileName)")
+                    }
+                    Text("Scan in GhostMac (iOS) to pair \(client.activeProfileName)")
+                        .font(.footnote)
+                        .foregroundStyle(.primary.opacity(0.85))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(12)
+                .background(Color.primary.opacity(0.035))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.primary.opacity(0.09), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if let settingsFeedback {
+                Text(settingsFeedback)
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            HStack {
+                Button(showPairingQR ? "Hide iOS QR" : "Pair iOS…") {
+                    showPairingQR.toggle()
+                }
+                Spacer()
+                Button("Close") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(isSaving ? "Saving…" : "Save & Push") {
+                    Task {
+                        isSaving = true
+                        let msg = await client.pushRemoteConfig(
+                            apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft,
+                            model: client.model
+                        )
+                        isSaving = false
+                        settingsFeedback = msg
+                        if msg.hasPrefix("Saved") {
+                            apiKeyDraft = ""
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isSaving)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 470)
+    }
+}

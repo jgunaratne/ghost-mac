@@ -39,5 +39,11 @@ struct GhostMacApp: App {
         Window("GhostMac Display", id: "expanded-viewer") {
             ExpandedViewerWindow(client: client, videoStream: client.videoStream)
         }
+
+        Window("GhostMac Settings", id: "settings") {
+            GhostMacSettingsView(client: client)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
     }
 }

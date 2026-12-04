@@ -7,12 +7,8 @@ struct GhostMacPopoverView: View {
     @ObservedObject var videoStream: H264VideoStreamClient
     @Environment(\.openWindow) private var openWindow
     @State private var promptText = ""
-    @State private var showSettings = false
     @State private var showQuickFill = false
-    @State private var showPairingQR = false
     @State private var showActivity = true
-    @State private var apiKeyDraft = ""
-    @State private var settingsFeedback: String?
     @State private var interactMode = true
     @State private var clickMode: String = "click" // "click", "double_click", "right_click"
     @State private var lastClickIndicator: CGPoint?
@@ -29,17 +25,21 @@ struct GhostMacPopoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             headerBar
 
-            if showSettings {
-                settingsView
-            } else if showQuickFill {
-                MacQuickFillView(
-                    targetName: client.activeProfileName,
-                    sendInput: { req in await client.sendInput(req) },
-                    saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
-                    onClose: { showQuickFill = false }
-                )
-            } else {
+            ZStack(alignment: .top) {
                 mainView
+                    .opacity(showQuickFill ? 0 : 1)
+                    .allowsHitTesting(!showQuickFill)
+
+                if showQuickFill {
+                    ScrollView {
+                        MacQuickFillView(
+                            targetName: client.activeProfileName,
+                            sendInput: { req in await client.sendInput(req) },
+                            saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
+                            onClose: { showQuickFill = false }
+                        )
+                    }
+                }
             }
         }
         .padding(14)
@@ -52,23 +52,19 @@ struct GhostMacPopoverView: View {
             removePopoverInputMonitors()
             client.endViewing()
         }
-        .onChange(of: showSettings) { _, _ in
-            invalidatePopoverShadow()
-        }
-        .onChange(of: showQuickFill) { _, _ in
-            invalidatePopoverShadow()
-        }
-        .onChange(of: showPairingQR) { _, _ in
-            invalidatePopoverShadow()
-        }
         .onChange(of: showActivity) { _, _ in
             invalidatePopoverShadow()
         }
     }
 
+    private func openSettingsWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: "settings")
+    }
+
     private func invalidatePopoverShadow() {
         DispatchQueue.main.async {
-            for win in NSApp.windows where win.isVisible && win.title != "GhostMac Display" {
+            for win in NSApp.windows where win.isVisible && win.title != "GhostMac Display" && win.title != "GhostMac Settings" {
                 win.invalidateShadow()
             }
         }
@@ -102,8 +98,7 @@ struct GhostMacPopoverView: View {
                     Divider()
                     Button {
                         client.addNewProfile(name: "Home Mac", serverURL: "http://macmini.local:7821", token: client.token)
-                        showSettings = true
-                        showPairingQR = false
+                        openSettingsWindow()
                     } label: {
                         Label("Add Mac…", systemImage: "plus")
                     }
@@ -143,30 +138,25 @@ struct GhostMacPopoverView: View {
                     .accessibilityLabel("Stop running Gemini Neon task")
                 }
 
-                if !showSettings {
-                    toolbarIconButton(
-                        systemName: "key.fill",
-                        isActive: showQuickFill,
-                        help: "Quick Fill Passwords & 2FA"
-                    ) {
-                        showQuickFill.toggle()
-                    }
+                toolbarIconButton(
+                    systemName: "key.fill",
+                    isActive: showQuickFill,
+                    help: "Quick Fill Passwords & 2FA"
+                ) {
+                    showQuickFill.toggle()
+                }
 
-                    toolbarIconButton(systemName: "arrow.up.left.and.arrow.down.right", help: "Expand to full screen") {
-                        NSApp.activate(ignoringOtherApps: true)
-                        openWindow(id: "expanded-viewer")
-                    }
+                toolbarIconButton(systemName: "arrow.up.left.and.arrow.down.right", help: "Expand to full screen") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "expanded-viewer")
                 }
 
                 toolbarIconButton(
-                    systemName: showSettings ? "xmark" : "gearshape",
-                    isActive: showSettings,
-                    help: showSettings ? "Close Settings" : "Settings & Saved Macs"
+                    systemName: "gearshape",
+                    isActive: false,
+                    help: "Settings & Saved Macs"
                 ) {
-                    showSettings.toggle()
-                    showQuickFill = false
-                    showPairingQR = false
-                    settingsFeedback = nil
+                    openSettingsWindow()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
@@ -239,7 +229,7 @@ struct GhostMacPopoverView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Set Key") {
-                            showSettings = true
+                            openSettingsWindow()
                         }
                         .controlSize(.small)
                     }
@@ -675,177 +665,6 @@ struct GhostMacPopoverView: View {
         }
     }
 
-    private var settingsView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Saved Macs")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button {
-                        client.addNewProfile(name: "Home Mac", serverURL: "http://macmini.local:7821", token: client.token)
-                        settingsFeedback = "Added Home Mac — update its URL & token below."
-                    } label: {
-                        Label("Add Mac", systemImage: "plus")
-                            .font(.footnote)
-                    }
-                    .controlSize(.small)
-
-                    if client.profiles.count > 1, let activeId = client.activeProfileId {
-                        Button(role: .destructive) {
-                            client.deleteProfile(activeId)
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .controlSize(.small)
-                        .help("Remove this Mac")
-                        .accessibilityLabel("Remove \(client.activeProfileName)")
-                    }
-                }
-
-                if client.profiles.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(client.profiles) { profile in
-                                Button {
-                                    client.selectProfile(profile.id)
-                                } label: {
-                                    Text(profile.name)
-                                        .font(.footnote.weight(profile.id == client.activeProfileId ? .semibold : .regular))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(profile.id == client.activeProfileId ? Color.accentColor : Color.primary.opacity(0.07))
-                                        .foregroundStyle(profile.id == client.activeProfileId ? .white : .primary)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Select \(profile.name)")
-                            }
-                        }
-                    }
-                }
-
-                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
-                    GridRow {
-                        Text("Name").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
-                        TextField("Work Mac / Home Mac", text: $client.profileName)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Mac display name")
-                    }
-                    GridRow {
-                        Text("Server").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
-                        TextField("http://your-mac.local:7821 or https://...", text: $client.serverURL)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Server URL")
-                    }
-                    GridRow {
-                        Text("Token").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
-                        SecureField("Shared bearer token", text: $client.token)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Shared bearer token")
-                    }
-                    GridRow {
-                        Text("Model").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
-                        TextField("gemini-4-neon", text: $client.model)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Gemini model name")
-                    }
-                    GridRow {
-                        Text("API Key").font(.footnote).foregroundStyle(.primary.opacity(0.85)).frame(width: 56, alignment: .trailing)
-                        SecureField(client.health?.hasApiKey == true ? "•••••••• (saved on Mac)" : "Paste Gemini API key", text: $apiKeyDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Gemini API key")
-                    }
-                }
-
-                Divider()
-                    .opacity(0.6)
-
-                Toggle(isOn: Binding(
-                    get: { client.autoApprove },
-                    set: { newValue in
-                        client.autoApprove = newValue
-                        Task {
-                            _ = await client.pushRemoteConfig(apiKey: nil, model: client.model, autoApprove: newValue)
-                        }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Auto-approve actions")
-                            .font(.callout.weight(.medium))
-                        Text("Run shell commands & agent actions without pausing for confirmation")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
-            .padding(12)
-            .background(Color.primary.opacity(0.035))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            if showPairingQR {
-                VStack(spacing: 6) {
-                    if let qr = client.pairingQRCodeImage() {
-                        Image(nsImage: qr)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 148, height: 148)
-                            .padding(8)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .accessibilityLabel("QR code to pair GhostMac iOS app with \(client.activeProfileName)")
-                    }
-                    Text("Scan in GhostMac (iOS) to pair \(client.activeProfileName)")
-                        .font(.footnote)
-                        .foregroundStyle(.primary.opacity(0.85))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(10)
-                .background(Color.primary.opacity(0.035))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-
-            if let settingsFeedback {
-                Text(settingsFeedback)
-                    .font(.footnote)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.06))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-
-            HStack {
-                Button("Done") {
-                    showSettings = false
-                }
-                Button(showPairingQR ? "Hide QR" : "Pair iOS") {
-                    showPairingQR.toggle()
-                }
-                Spacer()
-                Button("Save & Push") {
-                    Task {
-                        let msg = await client.pushRemoteConfig(apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft, model: client.model)
-                        settingsFeedback = msg
-                        if msg.hasPrefix("Saved") {
-                            apiKeyDraft = ""
-                            showSettings = false
-                            showPairingQR = false
-                        }
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-    }
-
     private var manualControlBar: some View {
         HStack(spacing: 5) {
             keycapButton(label: "2×", isActive: clickMode == "double_click", help: "Next click is a double-click") {
@@ -929,8 +748,8 @@ struct GhostMacPopoverView: View {
     private func installPopoverInputMonitors() {
         removePopoverInputMonitors()
         popoverKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard interactMode, !showSettings, !showQuickFill else { return event }
-            guard let win = NSApp.keyWindow, win.title != "GhostMac Display" else {
+            guard interactMode, !showQuickFill else { return event }
+            guard let win = NSApp.keyWindow, win.title != "GhostMac Display", win.title != "GhostMac Settings" else {
                 return event
             }
             if win.firstResponder is NSTextView {
@@ -948,8 +767,8 @@ struct GhostMacPopoverView: View {
         }
 
         popoverScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard interactMode, !showSettings else { return event }
-            guard let win = NSApp.keyWindow, win.title != "GhostMac Display" else {
+            guard interactMode, !showQuickFill else { return event }
+            guard let win = NSApp.keyWindow, win.title != "GhostMac Display", win.title != "GhostMac Settings" else {
                 return event
             }
             if win.firstResponder is NSTextView {
