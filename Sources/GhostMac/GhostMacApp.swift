@@ -45,5 +45,11 @@ struct GhostMacApp: App {
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)
+
+        Window("GhostMac Quick Fill", id: "quick-fill") {
+            GhostMacQuickFillWindow(client: client)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
     }
 }

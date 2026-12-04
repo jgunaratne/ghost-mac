@@ -5,10 +5,10 @@ import SwiftUI
 struct ExpandedViewerWindow: View {
     @ObservedObject var client: GhostMacClient
     @ObservedObject var videoStream: H264VideoStreamClient
+    @Environment(\.openWindow) private var openWindow
     @State private var clickMode: String = "click"
     @State private var manualTypeText = ""
     @State private var promptText = ""
-    @State private var showQuickFill = false
     @State private var lastClickIndicator: CGPoint?
     @State private var keyMonitor: Any?
     @State private var scrollMonitor: Any?
@@ -118,7 +118,8 @@ struct ExpandedViewerWindow: View {
                 .accessibilityLabel("Open Spotlight with Command Space")
 
                 Button {
-                    showQuickFill = true
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "quick-fill")
                 } label: {
                     Label("Passwords", systemImage: "key.fill")
                 }
@@ -177,16 +178,6 @@ struct ExpandedViewerWindow: View {
             .background(.regularMaterial)
         }
         .frame(minWidth: 700, minHeight: 540)
-        .sheet(isPresented: $showQuickFill) {
-            MacQuickFillView(
-                targetName: client.activeProfileName,
-                sendInput: { req in await client.sendInput(req) },
-                saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
-                onClose: { showQuickFill = false }
-            )
-            .padding(16)
-            .frame(width: 420)
-        }
         .onAppear {
             client.beginViewing()
             installInputMonitors()

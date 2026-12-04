@@ -7,7 +7,6 @@ struct GhostMacPopoverView: View {
     @ObservedObject var videoStream: H264VideoStreamClient
     @Environment(\.openWindow) private var openWindow
     @State private var promptText = ""
-    @State private var showQuickFill = false
     @State private var showActivity = true
     @State private var interactMode = true
     @State private var clickMode: String = "click" // "click", "double_click", "right_click"
@@ -24,23 +23,7 @@ struct GhostMacPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerBar
-
-            ZStack(alignment: .top) {
-                mainView
-                    .opacity(showQuickFill ? 0 : 1)
-                    .allowsHitTesting(!showQuickFill)
-
-                if showQuickFill {
-                    ScrollView {
-                        MacQuickFillView(
-                            targetName: client.activeProfileName,
-                            sendInput: { req in await client.sendInput(req) },
-                            saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
-                            onClose: { showQuickFill = false }
-                        )
-                    }
-                }
-            }
+            mainView
         }
         .padding(14)
         .frame(width: 480)
@@ -62,9 +45,17 @@ struct GhostMacPopoverView: View {
         openWindow(id: "settings")
     }
 
+    private func openQuickFillWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: "quick-fill")
+    }
+
     private func invalidatePopoverShadow() {
         DispatchQueue.main.async {
-            for win in NSApp.windows where win.isVisible && win.title != "GhostMac Display" && win.title != "GhostMac Settings" {
+            for win in NSApp.windows where win.isVisible
+                && win.title != "GhostMac Display"
+                && win.title != "GhostMac Settings"
+                && win.title != "GhostMac Quick Fill" {
                 win.invalidateShadow()
             }
         }
@@ -140,10 +131,10 @@ struct GhostMacPopoverView: View {
 
                 toolbarIconButton(
                     systemName: "key.fill",
-                    isActive: showQuickFill,
+                    isActive: false,
                     help: "Quick Fill Passwords & 2FA"
                 ) {
-                    showQuickFill.toggle()
+                    openQuickFillWindow()
                 }
 
                 toolbarIconButton(systemName: "arrow.up.left.and.arrow.down.right", help: "Expand to full screen") {
@@ -748,8 +739,11 @@ struct GhostMacPopoverView: View {
     private func installPopoverInputMonitors() {
         removePopoverInputMonitors()
         popoverKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard interactMode, !showQuickFill else { return event }
-            guard let win = NSApp.keyWindow, win.title != "GhostMac Display", win.title != "GhostMac Settings" else {
+            guard interactMode else { return event }
+            guard let win = NSApp.keyWindow,
+                  win.title != "GhostMac Display",
+                  win.title != "GhostMac Settings",
+                  win.title != "GhostMac Quick Fill" else {
                 return event
             }
             if win.firstResponder is NSTextView {
@@ -767,8 +761,11 @@ struct GhostMacPopoverView: View {
         }
 
         popoverScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard interactMode, !showQuickFill else { return event }
-            guard let win = NSApp.keyWindow, win.title != "GhostMac Display", win.title != "GhostMac Settings" else {
+            guard interactMode else { return event }
+            guard let win = NSApp.keyWindow,
+                  win.title != "GhostMac Display",
+                  win.title != "GhostMac Settings",
+                  win.title != "GhostMac Quick Fill" else {
                 return event
             }
             if win.firstResponder is NSTextView {

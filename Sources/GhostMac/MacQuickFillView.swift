@@ -1,6 +1,22 @@
 import GhostMacShared
 import SwiftUI
 
+struct GhostMacQuickFillWindow: View {
+    @ObservedObject var client: GhostMacClient
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        MacQuickFillView(
+            targetName: client.activeProfileName,
+            sendInput: { req in await client.sendInput(req) },
+            saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
+            onClose: { dismiss() }
+        )
+        .padding(18)
+        .frame(width: 460)
+    }
+}
+
 struct MacQuickFillView: View {
     let targetName: String
     let sendInput: (ManualInputRequest) async -> Void
