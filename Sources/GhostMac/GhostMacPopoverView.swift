@@ -734,6 +734,8 @@ struct GhostMacPopoverView: View {
                         settingsFeedback = msg
                         if msg.hasPrefix("Saved") {
                             apiKeyDraft = ""
+                            showSettings = false
+                            showPairingQR = false
                         }
                     }
                 }

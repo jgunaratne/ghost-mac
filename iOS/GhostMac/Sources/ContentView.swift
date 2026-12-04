@@ -874,7 +874,10 @@ struct ContentView: View {
                         Task {
                             let msg = await client.pushRemoteConfig(apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft, model: client.model)
                             settingsFeedback = msg
-                            if msg.hasPrefix("Saved") { apiKeyDraft = "" }
+                            if msg.hasPrefix("Saved") {
+                                apiKeyDraft = ""
+                                showSettings = false
+                            }
                         }
                     }
                 }
