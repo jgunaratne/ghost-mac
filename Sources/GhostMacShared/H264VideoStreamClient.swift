@@ -35,11 +35,26 @@ public final class H264VideoStreamClient: ObservableObject {
     public func registerLayer(_ layer: AVSampleBufferDisplayLayer) -> UUID {
         let id = UUID()
         layer.videoGravity = .resizeAspect
+        configureTimebase(for: layer)
         layers[id] = layer
         if let key = lastKeyframeBuffer {
             layer.enqueue(key)
         }
         return id
+    }
+
+    private func configureTimebase(for layer: AVSampleBufferDisplayLayer) {
+        var timebase: CMTimebase?
+        let status = CMTimebaseCreateWithSourceClock(
+            allocator: kCFAllocatorDefault,
+            sourceClock: CMClockGetHostTimeClock(),
+            timebaseOut: &timebase
+        )
+        if status == noErr, let timebase {
+            CMTimebaseSetTime(timebase, time: CMClockGetTime(CMClockGetHostTimeClock()))
+            CMTimebaseSetRate(timebase, rate: 1.0)
+            layer.controlTimebase = timebase
+        }
     }
 
     public func unregisterLayer(_ id: UUID) {
@@ -272,9 +287,13 @@ public final class H264VideoStreamClient: ObservableObject {
         for layer in activeLayers {
             if layer.status == .failed {
                 layer.flush()
+                configureTimebase(for: layer)
                 if !isKeyframe, let key = lastKeyframeBuffer {
                     layer.enqueue(key)
                 }
+            }
+            if !layer.isReadyForMoreMediaData {
+                layer.flush()
             }
             layer.enqueue(sampleBuffer)
         }
