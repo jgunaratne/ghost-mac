@@ -152,6 +152,8 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .fixedSize()
+                        .accessibilityLabel("\(client.activeProfileName), \(client.isConnected ? (isRunning ? "running task" : "connected") : "offline")")
+                        .accessibilityHint("Switch between saved Macs or add a new Mac")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -162,6 +164,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: showScreenDrawer ? "rectangle.compress.vertical" : "display")
                     }
+                    .accessibilityLabel(showScreenDrawer ? "Hide live display" : "Show live display")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -170,6 +173,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "gearshape")
                     }
+                    .accessibilityLabel("Settings")
                 }
             }
         }
@@ -217,6 +221,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityLabel("Take over screen manually")
             }
         }
         .padding(14)
@@ -381,8 +386,8 @@ struct ContentView: View {
                                         .lineLimit(2)
                                 }
                                 Text("\(task.messages.count) msgs • \(task.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                             .padding(.vertical, 2)
                         }
@@ -430,7 +435,7 @@ struct ContentView: View {
                                     }
                                 }
                                 Spacer()
-                                Toggle("", isOn: Binding(
+                                Toggle("Enable \(sched.name)", isOn: Binding(
                                     get: { sched.enabled },
                                     set: { newVal in
                                         Task { await client.toggleSchedule(id: sched.id, enabled: newVal) }
@@ -466,6 +471,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .accessibilityLabel("Add scheduled task")
                 }
             }
             .sheet(isPresented: $showNewSchedule) {
@@ -578,15 +584,16 @@ struct ContentView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: interactMode ? "hand.tap.fill" : "hand.tap")
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                             Text(interactMode ? "Control On" : "Control")
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
                         .foregroundStyle(interactMode ? .white : .primary)
                         .ghostGlassCapsule(interactive: true, tint: interactMode ? .accentColor : nil)
                     }
+                    .accessibilityLabel(interactMode ? "Direct screen control enabled" : "Enable direct screen control")
 
                     if isRunning {
                         Button {
@@ -594,15 +601,16 @@ struct ContentView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "stop.fill")
-                                    .font(.caption2)
+                                    .font(.caption)
                                 Text("Stop")
-                                    .font(.caption2.weight(.bold))
+                                    .font(.caption.weight(.bold))
                             }
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
                             .ghostGlassCapsule(interactive: true, tint: .red)
                         }
+                        .accessibilityLabel("Stop running task")
                     }
 
                     Button {
@@ -610,9 +618,10 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.caption.weight(.semibold))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true)
                     }
+                    .accessibilityLabel("Expand display to full screen")
                 }
             }
             .padding(10)
@@ -654,19 +663,21 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.headline.weight(.semibold))
-                            .frame(width: 38, height: 38)
+                            .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true)
                     }
+                    .accessibilityLabel("Close full screen display")
                     Button {
                         rightClickNext.toggle()
                     } label: {
                         Text(rightClickNext ? "R-Click ✓" : "R-Click")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .frame(minHeight: 36)
                             .foregroundStyle(rightClickNext ? .white : .primary)
                             .ghostGlassCapsule(interactive: true, tint: rightClickNext ? .accentColor : nil)
                     }
+                    .accessibilityLabel(rightClickNext ? "Right click armed for next tap" : "Arm right click for next tap")
                 }
             }
             .padding()
@@ -688,18 +699,19 @@ struct ContentView: View {
                 GhostGlassGroup(spacing: 6) {
                     HStack(spacing: 6) {
                         Button("Type") { sendManualText(pressEnter: false) }
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
                             .ghostGlassCapsule(interactive: true)
                             .disabled(manualTypeText.isEmpty)
+                            .accessibilityLabel("Type text onto \(client.activeProfileName)")
                         Button("⏎") {
                             Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["return"])) }
                         }
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
+                        .font(.footnote.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 36)
                         .ghostGlassCapsule(interactive: true)
+                        .accessibilityLabel("Press Return key")
                     }
                 }
             }
@@ -707,19 +719,19 @@ struct ContentView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 GhostGlassGroup(spacing: 6) {
                     HStack(spacing: 6) {
-                        glassKeyButton(rightClickNext ? "Right-Click ✓" : "Right-Click", tint: rightClickNext ? .accentColor : nil) {
+                        glassKeyButton(rightClickNext ? "Right-Click ✓" : "Right-Click", accessibilityLabel: "Right click on next tap", tint: rightClickNext ? .accentColor : nil) {
                             rightClickNext.toggle()
                         }
-                        glassKeyButton("Esc") {
+                        glassKeyButton("Esc", accessibilityLabel: "Press Escape key") {
                             Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
                         }
-                        glassKeyButton("⌘Space") {
+                        glassKeyButton("⌘Space", accessibilityLabel: "Open Spotlight") {
                             Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
                         }
-                        glassKeyButton("↑") {
+                        glassKeyButton("↑", accessibilityLabel: "Scroll up") {
                             Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
                         }
-                        glassKeyButton("↓") {
+                        glassKeyButton("↓", accessibilityLabel: "Scroll down") {
                             Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
                         }
                     }
@@ -730,17 +742,18 @@ struct ContentView: View {
         .ghostGlassCard(cornerRadius: 16)
     }
 
-    private func glassKeyButton(_ title: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
+    private func glassKeyButton(_ title: String, accessibilityLabel: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(.footnote.weight(.medium))
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 40, minHeight: 36)
                 .foregroundStyle(tint != nil ? .white : .primary)
                 .ghostGlassCapsule(interactive: true, tint: tint)
         }
+        .accessibilityLabel(accessibilityLabel)
     }
 
     private var promptBar: some View {
@@ -752,12 +765,13 @@ struct ContentView: View {
                     }
                 } label: {
                     Image(systemName: speech.isRecording ? "mic.fill" : "mic")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(speech.isRecording ? .white : .primary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                         .ghostGlassCircle(interactive: true, tint: speech.isRecording ? .red : nil)
                 }
                 .disabled(!client.isConnected)
+                .accessibilityLabel(speech.isRecording ? "Stop voice dictation" : "Start voice dictation")
 
                 HStack(spacing: 6) {
                     TextField(activeTask != nil ? "Follow up or speak a task…" : "Tell Gemini Neon what to do…", text: $promptText)
@@ -772,14 +786,15 @@ struct ContentView: View {
                             submitPrompt(newTask: true)
                         } label: {
                             Image(systemName: "plus.circle")
-                                .font(.system(size: 18))
+                                .font(.title3)
                                 .foregroundStyle(.secondary)
                         }
                         .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                        .accessibilityLabel("Start as a new task")
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                .frame(minHeight: 44)
                 .ghostGlassCapsule(interactive: true)
 
                 if isRunning {
@@ -787,22 +802,24 @@ struct ContentView: View {
                         Task { await client.stopTask() }
                     } label: {
                         Image(systemName: "stop.fill")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true, tint: .red)
                     }
+                    .accessibilityLabel("Stop running task")
                 } else {
                     Button {
                         submitPrompt(newTask: false)
                     } label: {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.body.weight(.bold))
                             .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
                             .ghostGlassCircle(interactive: true, tint: (!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt) ? .gray : .accentColor)
                     }
                     .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                    .accessibilityLabel("Send prompt")
                 }
             }
         }

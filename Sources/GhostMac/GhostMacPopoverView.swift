@@ -159,13 +159,14 @@ struct GhostMacPopoverView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isActive ? Color.accentColor : .secondary)
-                .frame(width: 26, height: 26)
-                .background(isActive ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                .foregroundStyle(isActive ? Color.accentColor : .primary)
+                .frame(width: 28, height: 28)
+                .background(isActive ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.07))
                 .clipShape(Circle())
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private var statusColor: Color {
@@ -259,7 +260,7 @@ struct GhostMacPopoverView: View {
 
                 Text(client.model)
                     .font(.footnote.monospaced())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
 
                 Button {
                     NSApplication.shared.terminate(nil)
@@ -406,39 +407,42 @@ struct GhostMacPopoverView: View {
                     Task { await client.stopTask() }
                 } label: {
                     Image(systemName: "stop.circle.fill")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
                 .help("Stop Gemini Neon")
+                .accessibilityLabel("Stop running task")
             } else {
                 if client.status?.activeTaskId != nil {
                     Button {
                         submitPrompt(newTask: true)
                     } label: {
                         Image(systemName: "plus.circle")
-                            .font(.system(size: 16))
+                            .font(.body)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                     .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                     .help("Start as a new task")
+                    .accessibilityLabel("Start as a new task")
                 }
 
                 Button {
                     submitPrompt(newTask: false)
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .foregroundStyle(
                             (!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
-                                ? Color.secondary.opacity(0.4)
+                                ? Color.secondary.opacity(0.45)
                                 : Color.accentColor
                         )
                 }
                 .buttonStyle(.plain)
                 .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                 .help("Send prompt")
+                .accessibilityLabel("Send prompt")
             }
         }
         .padding(.horizontal, 10)
@@ -778,7 +782,7 @@ struct GhostMacPopoverView: View {
 
             Text("Click & type on display")
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -794,14 +798,15 @@ struct GhostMacPopoverView: View {
         Button(action: action) {
             Text(label)
                 .font(.footnote.weight(.medium))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(isActive ? Color.accentColor : Color.primary.opacity(0.07))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(isActive ? Color.accentColor : Color.primary.opacity(0.08))
                 .foregroundStyle(isActive ? .white : .primary)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private func handleDisplayTap(location: CGPoint, size: CGSize) {
