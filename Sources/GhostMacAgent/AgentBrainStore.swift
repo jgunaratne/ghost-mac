@@ -106,6 +106,30 @@ final class AgentBrainStore: @unchecked Sendable {
         loadSecretsDict()[key]
     }
 
+    @discardableResult
+    func saveSecrets(_ updates: [String: String]) -> [String] {
+        var dict = loadSecretsDict()
+        for (rawKey, value) in updates {
+            let cleanKey = sanitizeSecretKey(rawKey)
+            guard !cleanKey.isEmpty, !value.isEmpty else { continue }
+            dict[cleanKey] = value
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(dict) {
+            try? data.write(to: URL(fileURLWithPath: secretsPath), options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: secretsPath)
+        }
+        return dict.keys.sorted()
+    }
+
+    private func sanitizeSecretKey(_ key: String) -> String {
+        let lower = key.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-"))
+        let cleaned = lower.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+        return String(cleaned).trimmingCharacters(in: CharacterSet(charactersIn: "_-"))
+    }
+
     private func loadSecretsDict() -> [String: String] {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: secretsPath)),
               let dict = try? JSONDecoder().decode([String: String].self, from: data) else {

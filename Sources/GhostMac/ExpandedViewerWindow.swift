@@ -162,6 +162,7 @@ struct ExpandedViewerWindow: View {
             MacQuickFillView(
                 targetName: client.activeProfileName,
                 sendInput: { req in await client.sendInput(req) },
+                saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
                 onClose: { showQuickFill = false }
             )
             .padding(16)

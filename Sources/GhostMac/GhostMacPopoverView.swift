@@ -35,6 +35,7 @@ struct GhostMacPopoverView: View {
                 MacQuickFillView(
                     targetName: client.activeProfileName,
                     sendInput: { req in await client.sendInput(req) },
+                    saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
                     onClose: { showQuickFill = false }
                 )
             } else {

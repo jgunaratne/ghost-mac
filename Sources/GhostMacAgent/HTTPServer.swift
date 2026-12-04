@@ -199,6 +199,13 @@ final class GhostMacHTTPServer: @unchecked Sendable {
             let keys = AgentBrainStore.shared.listSecretKeys()
             return jsonResponse(status: 200, body: ["keys": keys])
 
+        case ("POST", "/secrets"):
+            guard let updates = try? JSONDecoder().decode([String: String].self, from: req.body), !updates.isEmpty else {
+                return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Expected {\"key\":\"value\"} JSON"))
+            }
+            let keys = AgentBrainStore.shared.saveSecrets(updates)
+            return jsonResponse(status: 200, body: ["keys": keys])
+
         case ("GET", "/screen"):
             let width = Int(req.queryItems["width"] ?? "640") ?? 640
             let quality = Double(req.queryItems["quality"] ?? "0.65") ?? 0.65

@@ -68,9 +68,11 @@ struct ContentView: View {
             settingsSheet
         }
         .sheet(isPresented: $showQuickFill) {
-            QuickFillSheet(targetName: client.activeProfileName) { req in
-                await client.sendInput(req)
-            }
+            QuickFillSheet(
+                targetName: client.activeProfileName,
+                sendInput: { req in await client.sendInput(req) },
+                saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) }
+            )
         }
         .fullScreenCover(isPresented: $showFullscreen) {
             fullscreenDisplay

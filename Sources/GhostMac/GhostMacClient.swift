@@ -422,6 +422,18 @@ final class GhostMacClient: ObservableObject {
         }
     }
 
+    func saveRemoteSecrets(_ secrets: [String: String]) async -> Bool {
+        guard !secrets.isEmpty,
+              let body = try? JSONEncoder().encode(secrets),
+              let req = makeRequest(path: "/secrets", method: "POST", body: body) else { return false }
+        do {
+            let (_, resp) = try await session.data(for: req)
+            return (resp as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
     func pushRemoteConfig(apiKey: String?, model: String, autoApprove: Bool? = nil) async -> String {
         saveLocalSettings()
         videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)

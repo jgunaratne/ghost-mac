@@ -4,12 +4,15 @@ import SwiftUI
 struct MacQuickFillView: View {
     let targetName: String
     let sendInput: (ManualInputRequest) async -> Void
+    let saveAgentSecrets: ([String: String]) async -> Bool
     let onClose: () -> Void
 
     @State private var username = ""
     @State private var password = ""
     @State private var otpCode = ""
     @State private var pressEnterAfter = true
+    @State private var saveToAgentVault = false
+    @State private var agentSecretPrefix = ""
 
     @State private var isUnlocked = false
     @State private var vaultItems: [VaultItem] = []
@@ -88,6 +91,15 @@ struct MacQuickFillView: View {
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
                         .help("Press Return after typing")
+                }
+
+                Toggle("Save to \(targetName) Agent Vault (auto-login next time)", isOn: $saveToAgentVault)
+                    .toggleStyle(.checkbox)
+                    .font(.footnote)
+                if saveToAgentVault {
+                    TextField("Site key name (e.g. wells_fargo)", text: $agentSecretPrefix)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
                 }
             }
             .padding(10)
@@ -222,6 +234,12 @@ struct MacQuickFillView: View {
         guard !user.isEmpty, !pass.isEmpty else { return }
         isSending = true
         defer { isSending = false }
+        if saveToAgentVault {
+            let prefix = agentSecretPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty {
+                _ = await saveAgentSecrets(["\(prefix)_user": user, "\(prefix)_pass": pass])
+            }
+        }
         await sendInput(ManualInputRequest(action: "type", text: user, pressEnter: false))
         try? await Task.sleep(nanoseconds: 140_000_000)
         await sendInput(ManualInputRequest(action: "key", keys: ["tab"]))
