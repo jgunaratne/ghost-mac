@@ -97,9 +97,10 @@ struct GhostMacPopoverView: View {
                     HStack(spacing: 4) {
                         Text(client.activeProfileName)
                             .font(.headline)
+                            .foregroundStyle(.primary)
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary.opacity(0.75))
                     }
                 }
                 .menuStyle(.borderlessButton)
@@ -120,11 +121,11 @@ struct GhostMacPopoverView: View {
                         Task { await client.stopTask() }
                     } label: {
                         Label("Stop", systemImage: "stop.fill")
-                            .font(.footnote.weight(.semibold))
+                            .font(.callout.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.small)
+                    .tint(GhostMacTheme.destructive)
+                    .controlSize(.regular)
                     .help("Stop running Gemini Neon task")
                     .accessibilityLabel("Stop running Gemini Neon task")
                 }
@@ -157,24 +158,27 @@ struct GhostMacPopoverView: View {
     private func toolbarIconButton(systemName: String, isActive: Bool = false, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(isActive ? Color.accentColor : .primary)
-                .frame(width: 28, height: 28)
-                .background(isActive ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.07))
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(isActive ? .white : .primary)
+                .frame(width: 30, height: 30)
+                .background(isActive ? GhostMacTheme.primaryAction : Color.primary.opacity(0.09))
+                .overlay(
+                    Circle().stroke(Color.primary.opacity(isActive ? 0 : 0.14), lineWidth: 1)
+                )
                 .clipShape(Circle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(help)
     }
 
     private var statusColor: Color {
-        guard client.isConnected else { return .red }
-        if client.needsAttention { return .orange }
+        guard client.isConnected else { return GhostMacTheme.destructive }
+        if client.needsAttention { return GhostMacTheme.warning }
         if let h = client.health, (!h.hasApiKey || !h.screenRecordingGranted || !h.accessibilityGranted) {
-            return .orange
+            return GhostMacTheme.warning
         }
-        return isRunning ? .blue : .green
+        return isRunning ? GhostMacTheme.primaryAction : GhostMacTheme.success
     }
 
     private var headerSubtitle: String {
@@ -281,9 +285,14 @@ struct GhostMacPopoverView: View {
                     Task { await client.refreshAll() }
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
-                        .font(.callout)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.07))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .keyboardShortcut("r", modifiers: .command)
                 .accessibilityLabel("Refresh connection and status")
 
@@ -291,15 +300,20 @@ struct GhostMacPopoverView: View {
 
                 Text(client.model)
                     .font(.footnote.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.8))
 
                 Button {
                     NSApplication.shared.terminate(nil)
                 } label: {
                     Text("Quit GhostMac")
-                        .font(.callout)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.07))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .keyboardShortcut("q", modifiers: .command)
             }
             .padding(.top, 2)
@@ -476,13 +490,13 @@ struct GhostMacPopoverView: View {
                 Button {
                     submitPrompt(newTask: false)
                 } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(
-                            (!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
-                                ? Color.secondary.opacity(0.45)
-                                : Color.accentColor
-                        )
+                    let isDisabled = !client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt
+                    Image(systemName: "arrow.up")
+                        .font(.callout.weight(.bold))
+                        .foregroundStyle(isDisabled ? Color.primary.opacity(0.45) : .white)
+                        .frame(width: 26, height: 26)
+                        .background(isDisabled ? Color.primary.opacity(0.10) : GhostMacTheme.primaryAction)
+                        .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
@@ -520,13 +534,14 @@ struct GhostMacPopoverView: View {
                     Task { await client.sendApproval(id: approval.id, approved: true) }
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .tint(GhostMacTheme.primaryAction)
+                .controlSize(.regular)
 
                 Button("Deny") {
                     Task { await client.sendApproval(id: approval.id, approved: false) }
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
             }
         }
         .padding(10)
@@ -699,11 +714,16 @@ struct GhostMacPopoverView: View {
     private func keycapButton(label: String, isActive: Bool = false, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.footnote.weight(.medium))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(isActive ? Color.accentColor : Color.primary.opacity(0.08))
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .frame(minHeight: 26)
+                .background(isActive ? GhostMacTheme.primaryAction : Color.primary.opacity(0.09))
                 .foregroundStyle(isActive ? .white : .primary)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.primary.opacity(isActive ? 0 : 0.14), lineWidth: 1)
+                )
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)

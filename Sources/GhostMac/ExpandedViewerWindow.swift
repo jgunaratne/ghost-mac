@@ -163,12 +163,13 @@ struct ExpandedViewerWindow: View {
                     Button("Stop") {
                         Task { await client.stopTask() }
                     }
-                    .controlSize(.small)
-                    .tint(.red)
+                    .controlSize(.regular)
+                    .tint(GhostMacTheme.destructive)
                     .buttonStyle(.borderedProminent)
                 } else {
                     Button("Run") { submitPrompt() }
-                        .controlSize(.small)
+                        .controlSize(.regular)
+                        .tint(GhostMacTheme.primaryAction)
                         .buttonStyle(.borderedProminent)
                         .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

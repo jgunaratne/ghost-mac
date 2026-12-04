@@ -36,9 +36,9 @@ struct GhostMacSettingsView: View {
                         settingsFeedback = "Added Home Mac — update its URL & token below."
                     } label: {
                         Label("Add Mac", systemImage: "plus")
-                            .font(.footnote)
+                            .font(.callout)
                     }
-                    .controlSize(.small)
+                    .controlSize(.regular)
 
                     if client.profiles.count > 1, let activeId = client.activeProfileId {
                         Button(role: .destructive) {
@@ -46,7 +46,7 @@ struct GhostMacSettingsView: View {
                         } label: {
                             Image(systemName: "trash")
                         }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .help("Remove this Mac")
                         .accessibilityLabel("Remove \(client.activeProfileName)")
                     }
@@ -61,14 +61,17 @@ struct GhostMacSettingsView: View {
                                     settingsFeedback = nil
                                 } label: {
                                     Text(profile.name)
-                                        .font(.footnote.weight(profile.id == client.activeProfileId ? .semibold : .regular))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(profile.id == client.activeProfileId ? Color.accentColor : Color.primary.opacity(0.08))
+                                        .font(.callout.weight(profile.id == client.activeProfileId ? .semibold : .regular))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(profile.id == client.activeProfileId ? GhostMacTheme.primaryAction : Color.primary.opacity(0.09))
                                         .foregroundStyle(profile.id == client.activeProfileId ? .white : .primary)
+                                        .overlay(
+                                            Capsule().stroke(Color.primary.opacity(profile.id == client.activeProfileId ? 0 : 0.16), lineWidth: 1)
+                                        )
                                         .clipShape(Capsule())
                                 }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.plain)
                                 .accessibilityLabel("Select \(profile.name)")
                             }
                         }
@@ -221,6 +224,7 @@ struct GhostMacSettingsView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(GhostMacTheme.primaryAction)
                 .disabled(isSaving)
                 .keyboardShortcut(.defaultAction)
             }

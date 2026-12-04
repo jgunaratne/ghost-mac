@@ -1031,21 +1031,21 @@ struct ContentView: View {
     }
 
     private func statePill(_ state: AgentRunState) -> some View {
-        let (label, col): (String, Color) = {
+        let (label, bg): (String, Color) = {
             switch state {
-            case .running: return ("Running", .blue)
-            case .awaitingApproval: return ("Approval", .orange)
-            case .error: return ("Error", .red)
-            case .stopping: return ("Stopping", .secondary)
-            case .idle: return ("Done", .green)
+            case .running: return ("Running", GhostMacTheme.primaryAction)
+            case .awaitingApproval: return ("Approval", GhostMacTheme.warning)
+            case .error: return ("Error", GhostMacTheme.destructive)
+            case .stopping: return ("Stopping", GhostMacTheme.neutral)
+            case .idle: return ("Done", GhostMacTheme.success)
             }
         }()
         return Text(label)
-            .font(.caption2.bold())
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(col.opacity(0.16))
-            .foregroundStyle(col)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(bg)
+            .foregroundStyle(.white)
             .clipShape(Capsule())
     }
 

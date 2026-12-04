@@ -46,7 +46,8 @@ struct MacQuickFillView: View {
                     clearFields()
                     onClose()
                 }
-                .controlSize(.small)
+                .controlSize(.regular)
+                .keyboardShortcut(.cancelAction)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -78,33 +79,34 @@ struct MacQuickFillView: View {
                     }
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Button("User → Tab → Pass") {
                         Task { await typeLogin(user: username, pass: password, submit: pressEnterAfter) }
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .tint(GhostMacTheme.primaryAction)
+                    .controlSize(.regular)
                     .disabled(username.isEmpty || password.isEmpty || isSending)
                     .accessibilityLabel("Type username, press Tab, then type password")
 
                     Button("User") {
                         Task { await typeSingle(username, pressEnter: false) }
                     }
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .disabled(username.isEmpty || isSending)
                     .accessibilityLabel("Type username only")
 
                     Button("Pass") {
                         Task { await typeSingle(password, pressEnter: pressEnterAfter) }
                     }
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .disabled(password.isEmpty || isSending)
                     .accessibilityLabel("Type password only")
 
                     Button("2FA") {
                         Task { await typeSingle(otpCode, pressEnter: pressEnterAfter) }
                     }
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .disabled(otpCode.isEmpty || isSending)
                     .accessibilityLabel("Type one-time code")
 
@@ -112,7 +114,7 @@ struct MacQuickFillView: View {
 
                     Toggle("⏎", isOn: $pressEnterAfter)
                         .toggleStyle(.checkbox)
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .help("Press Return after typing")
                         .accessibilityLabel("Press Return after typing")
                 }
@@ -143,7 +145,7 @@ struct MacQuickFillView: View {
                         } label: {
                             Label("Unlock with Touch ID", systemImage: "touchid")
                         }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                     }
                 }
 
@@ -169,21 +171,22 @@ struct MacQuickFillView: View {
                                                 Task { await typeLogin(user: item.username, pass: item.secret, submit: pressEnterAfter) }
                                             }
                                             .buttonStyle(.borderedProminent)
-                                            .controlSize(.small)
+                                            .tint(GhostMacTheme.primaryAction)
+                                            .controlSize(.regular)
                                             .accessibilityLabel("Fill username and password for \(item.label)")
                                         }
                                         if !item.username.isEmpty {
                                             Button("User") {
                                                 Task { await typeSingle(item.username, pressEnter: false) }
                                             }
-                                            .controlSize(.small)
+                                            .controlSize(.regular)
                                             .accessibilityLabel("Type username for \(item.label)")
                                         }
                                         if !item.secret.isEmpty {
                                             Button("Pass") {
                                                 Task { await typeSingle(item.secret, pressEnter: pressEnterAfter) }
                                             }
-                                            .controlSize(.small)
+                                            .controlSize(.regular)
                                             .accessibilityLabel("Type password for \(item.label)")
                                         }
                                         Button(role: .destructive) {
@@ -192,7 +195,7 @@ struct MacQuickFillView: View {
                                         } label: {
                                             Image(systemName: "trash")
                                         }
-                                        .controlSize(.small)
+                                        .controlSize(.regular)
                                         .accessibilityLabel("Delete \(item.label)")
                                     }
                                     .padding(.vertical, 2)
@@ -205,12 +208,11 @@ struct MacQuickFillView: View {
                     HStack(spacing: 6) {
                         TextField("Save above as label (e.g. Bank)", text: $newLabel)
                             .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
                             .accessibilityLabel("Label for new Keychain vault item")
                         Button("Save") {
                             saveCurrentToVault()
                         }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .disabled(newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (username.isEmpty && password.isEmpty))
                     }
                 }
