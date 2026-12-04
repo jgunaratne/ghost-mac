@@ -57,7 +57,7 @@ public final class H264VideoStreamClient: ObservableObject {
 
     public func connect(httpBaseURL: String, token: String) {
         disconnect()
-        guard let wsURL = StudioURLHelper.webSocketURL(fromHTTPBase: httpBaseURL, path: "/stream") else {
+        guard let wsURL = GhostMacURL.webSocketURL(fromHTTPBase: httpBaseURL, path: "/stream") else {
             lastError = "Invalid WebSocket URL"
             return
         }

@@ -9,10 +9,10 @@ final class AgentAppController: ObservableObject {
     @Published var screenGranted = false
     @Published var accessibilityGranted = false
     @Published var apiKeyInput: String = ""
-    @Published var modelInput: String = StudioControlDefaults.defaultModel
+    @Published var modelInput: String = GhostMacDefaults.defaultModel
 
     let agent = GeminiNeonAgent.shared
-    private var server: StudioHTTPServer?
+    private var server: GhostMacHTTPServer?
     private var permissionTimer: Timer?
 
     init() {
@@ -29,7 +29,7 @@ final class AgentAppController: ObservableObject {
 
     func startServer() {
         let token = TokenStore.loadToken()
-        let srv = StudioHTTPServer(port: StudioControlDefaults.defaultPort, authToken: token)
+        let srv = GhostMacHTTPServer(port: GhostMacDefaults.defaultPort, authToken: token)
         srv.onStatusChange = { [weak self] running, msg in
             Task { @MainActor in
                 self?.serverRunning = running
@@ -79,7 +79,7 @@ struct AgentMenuView: View {
                 Circle()
                     .fill(controller.serverRunning ? Color.green : Color.red)
                     .frame(width: 8, height: 8)
-                Text(controller.serverRunning ? "Port \(StudioControlDefaults.defaultPort)" : "Offline")
+                Text(controller.serverRunning ? "Port \(GhostMacDefaults.defaultPort)" : "Offline")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

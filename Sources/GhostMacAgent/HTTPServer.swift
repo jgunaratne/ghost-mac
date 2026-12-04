@@ -11,7 +11,7 @@ struct HTTPRequest {
     let body: Data
 }
 
-final class StudioHTTPServer: @unchecked Sendable {
+final class GhostMacHTTPServer: @unchecked Sendable {
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.ghostmac.httpserver", qos: .userInitiated)
     private let port: UInt16
@@ -19,7 +19,7 @@ final class StudioHTTPServer: @unchecked Sendable {
 
     var onStatusChange: ((Bool, String) -> Void)?
 
-    init(port: Int = StudioControlDefaults.defaultPort, authToken: String) {
+    init(port: Int = GhostMacDefaults.defaultPort, authToken: String) {
         self.port = UInt16(clamping: port)
         self.authToken = authToken
     }

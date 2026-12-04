@@ -12,18 +12,18 @@ final class GeminiNeonAgent: ObservableObject {
     static let shared = GeminiNeonAgent()
 
     @Published var state: AgentRunState = .idle
-    @Published var model: String = StudioControlDefaults.defaultModel
+    @Published var model: String = GhostMacDefaults.defaultModel
     @Published var apiKey: String = ""
     @Published var autoApprove: Bool = false
     @Published var currentPrompt: String? = nil
     @Published var stepCount: Int = 0
-    @Published var maxSteps: Int = StudioControlDefaults.defaultMaxSteps
+    @Published var maxSteps: Int = GhostMacDefaults.defaultMaxSteps
     @Published var lastSummary: String? = nil
     @Published var logs: [AgentLogEntry] = []
 
     // Muse-style features: Task Inbox, Sentinel Approvals, Recurring Schedules
     @Published var activeTaskId: UUID? = nil
-    @Published var tasks: [StudioTaskRecord] = []
+    @Published var tasks: [GhostMacTaskRecord] = []
     @Published var pendingApproval: PendingApproval? = nil
     @Published var schedules: [ScheduledTask] = []
 
@@ -49,7 +49,7 @@ final class GeminiNeonAgent: ObservableObject {
     }()
 
     init() {
-        let dir = StudioControlDefaults.configDirPath
+        let dir = GhostMacDefaults.configDirPath
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         self.configFilePath = (dir as NSString).appendingPathComponent("agent-config.json")
         self.tasksFilePath = (dir as NSString).appendingPathComponent("tasks.json")
@@ -103,7 +103,7 @@ final class GeminiNeonAgent: ObservableObject {
 
     private func loadTasks() {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: tasksFilePath)),
-              var loaded = try? jsonDecoder.decode([StudioTaskRecord].self, from: data) else {
+              var loaded = try? jsonDecoder.decode([GhostMacTaskRecord].self, from: data) else {
             return
         }
         for i in loaded.indices where loaded[i].state == .running || loaded[i].state == .awaitingApproval {
@@ -338,9 +338,9 @@ final class GeminiNeonAgent: ObservableObject {
         let runModel = (modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? modelOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
             : self.model
-        let stepsLimit = max(1, min(100, maxStepsOverride ?? StudioControlDefaults.defaultMaxSteps))
+        let stepsLimit = max(1, min(100, maxStepsOverride ?? GhostMacDefaults.defaultMaxSteps))
 
-        let taskRecord = StudioTaskRecord(
+        let taskRecord = GhostMacTaskRecord(
             title: trimmedPrompt,
             state: .running,
             model: runModel,
@@ -389,7 +389,7 @@ final class GeminiNeonAgent: ObservableObject {
         cancelActiveTaskSilently()
 
         let runModel = self.model
-        let stepsLimit = StudioControlDefaults.defaultMaxSteps
+        let stepsLimit = GhostMacDefaults.defaultMaxSteps
 
         // Move task to top of inbox
         var record = tasks.remove(at: idx)
@@ -479,13 +479,13 @@ final class GeminiNeonAgent: ObservableObject {
             self.stepCount = step
 
             do {
-                let responseJSON = try await callGemini(model: model, apiKey: apiKey, contents: contents)
+                let responseJSON = try await GeminiAPIClient.generateContent(model: model, apiKey: apiKey, contents: contents)
                 if Task.isCancelled { return }
 
                 guard let candidates = responseJSON["candidates"] as? [[String: Any]],
                       let firstCandidate = candidates.first else {
                     let blockReason = (responseJSON["promptFeedback"] as? [String: Any])?["blockReason"] as? String
-                    let errMsg = extractErrorMessage(from: responseJSON)
+                    let errMsg = GeminiAPIClient.extractErrorMessage(from: responseJSON)
                         ?? blockReason.map { "Blocked by model: \($0)" }
                         ?? "No candidates returned from \(model)."
                     appendLog(kind: .error, title: "Model error", detail: errMsg)
@@ -593,7 +593,7 @@ final class GeminiNeonAgent: ObservableObject {
                         }
                     }
 
-                    let argSummary = Self.formatArgs(call.args)
+                    let argSummary = GeminiAPIClient.formatArgs(call.args)
                     appendLog(kind: .action, title: call.name, detail: argSummary)
 
                     let toolResult = await executeTool(name: call.name, args: call.args)
@@ -692,24 +692,24 @@ final class GeminiNeonAgent: ObservableObject {
             do {
                 switch name {
                 case "click_at":
-                    let x = Self.doubleArg(args["x"]) ?? 500
-                    let y = Self.doubleArg(args["y"]) ?? 500
+                    let x = GeminiAPIClient.doubleArg(args["x"]) ?? 500
+                    let y = GeminiAPIClient.doubleArg(args["y"]) ?? 500
                     let button = (args["button"] as? String) ?? "left"
-                    let clicks = Self.intArg(args["click_count"]) ?? 1
+                    let clicks = GeminiAPIClient.intArg(args["click_count"]) ?? 1
                     try InputController.shared.clickAt(normX: x, normY: y, button: button, clickCount: clicks)
                     return ["ok": true, "message": "Clicked \(button) (\(clicks)x) at (\(Int(x)), \(Int(y)))"]
 
                 case "move_mouse":
-                    let x = Self.doubleArg(args["x"]) ?? 500
-                    let y = Self.doubleArg(args["y"]) ?? 500
+                    let x = GeminiAPIClient.doubleArg(args["x"]) ?? 500
+                    let y = GeminiAPIClient.doubleArg(args["y"]) ?? 500
                     try InputController.shared.moveMouse(normX: x, normY: y)
                     return ["ok": true, "message": "Moved mouse to (\(Int(x)), \(Int(y)))"]
 
                 case "drag_and_drop":
-                    let fx = Self.doubleArg(args["from_x"]) ?? 0
-                    let fy = Self.doubleArg(args["from_y"]) ?? 0
-                    let tx = Self.doubleArg(args["to_x"]) ?? 0
-                    let ty = Self.doubleArg(args["to_y"]) ?? 0
+                    let fx = GeminiAPIClient.doubleArg(args["from_x"]) ?? 0
+                    let fy = GeminiAPIClient.doubleArg(args["from_y"]) ?? 0
+                    let tx = GeminiAPIClient.doubleArg(args["to_x"]) ?? 0
+                    let ty = GeminiAPIClient.doubleArg(args["to_y"]) ?? 0
                     try InputController.shared.dragAndDrop(fromX: fx, fromY: fy, toX: tx, toY: ty)
                     return ["ok": true, "message": "Dragged from (\(Int(fx)), \(Int(fy))) to (\(Int(tx)), \(Int(ty)))"]
 
@@ -725,10 +725,10 @@ final class GeminiNeonAgent: ObservableObject {
                     return ["ok": true, "message": "Pressed \(keys.joined(separator: "+"))"]
 
                 case "scroll":
-                    let x = Self.doubleArg(args["x"]) ?? 500
-                    let y = Self.doubleArg(args["y"]) ?? 500
-                    let dx = Int32(Self.intArg(args["delta_x"]) ?? 0)
-                    let dy = Int32(Self.intArg(args["delta_y"]) ?? -3)
+                    let x = GeminiAPIClient.doubleArg(args["x"]) ?? 500
+                    let y = GeminiAPIClient.doubleArg(args["y"]) ?? 500
+                    let dx = Int32(GeminiAPIClient.intArg(args["delta_x"]) ?? 0)
+                    let dy = Int32(GeminiAPIClient.intArg(args["delta_y"]) ?? -3)
                     try InputController.shared.scroll(normX: x, normY: y, deltaX: dx, deltaY: dy)
                     return ["ok": true, "message": "Scrolled (\(dx), \(dy)) at (\(Int(x)), \(Int(y)))"]
 
@@ -744,7 +744,7 @@ final class GeminiNeonAgent: ObservableObject {
                     return ["ok": res.exitCode == 0, "exitCode": Int(res.exitCode), "output": out]
 
                 case "wait":
-                    let seconds = max(0.2, min(10.0, Self.doubleArg(args["seconds"]) ?? 1.0))
+                    let seconds = max(0.2, min(10.0, GeminiAPIClient.doubleArg(args["seconds"]) ?? 1.0))
                     try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                     return ["ok": true, "message": "Waited \(seconds)s"]
 
@@ -759,236 +759,4 @@ final class GeminiNeonAgent: ObservableObject {
             }
         }.value
     }
-
-    private func callGemini(model: String, apiKey: String, contents: [[String: Any]]) async throws -> [String: Any] {
-        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(apiKey)") else {
-            throw NSError(domain: "GhostMacAgent", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid Gemini endpoint URL"])
-        }
-
-        let systemText = """
-        You are Gemini Neon, a fully autonomous personal AI agent controlling a macOS computer on behalf of the user.
-        You receive screenshots of the primary macOS display. All x and y coordinates are normalized integers from 0 to 1000, where (0, 0) is the top-left corner of the screen and (1000, 1000) is the bottom-right corner.
-
-        Autonomy & Execution Rules:
-        - Work end-to-end autonomously until the user's ENTIRE goal is 100% completed.
-        - NEVER stop mid-task just to narrate progress or ask "should I continue?" or "would you like me to proceed?" for routine navigation, clicking, searching, or reading. Keep calling tools until you have the final answer or completed result.
-        - If a web page, app, or dialog is still loading, call wait(2) and inspect the fresh screenshot instead of stopping.
-        - Prefer open_app or run_shell when they are faster and more reliable than clicking through menus.
-        - Use click_at, type_text, press_key, scroll, and drag_and_drop for GUI interactions.
-        - HUMAN-IN-THE-LOOP HANDOFF: Call request_approval(title, reason) ONLY when you genuinely need the user to:
-          (a) sign in, enter a password/2FA code, or solve a CAPTCHA directly on screen, OR
-          (b) approve a high-impact irreversible action (making a purchase, sending an email/message, deleting important files, changing security settings).
-          When the user approves/continues, immediately inspect the updated screenshot and finish the rest of the task autonomously.
-        - On macOS, Spotlight is command+space, copy is command+c, paste is command+v, new tab is command+t, address bar is command+l.
-        - Only stop calling tools and return your concise final summary once the task is completely done.
-        """
-
-        var generationConfig: [String: Any] = [
-            "temperature": 0.2,
-            "maxOutputTokens": 4096
-        ]
-        if model.hasPrefix("gemini-4") || model.hasPrefix("gemini-3") {
-            generationConfig["thinkingConfig"] = [
-                "thinkingLevel": "low"
-            ]
-        }
-
-        let body: [String: Any] = [
-            "systemInstruction": [
-                "parts": [["text": systemText]]
-            ],
-            "contents": contents,
-            "tools": [
-                ["functionDeclarations": Self.toolDeclarations]
-            ],
-            "generationConfig": generationConfig
-        ]
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 90
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let msg = extractErrorMessage(from: json) ?? "HTTP \(http.statusCode)"
-            throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
-        }
-        return json
-    }
-
-    private func extractErrorMessage(from json: [String: Any]) -> String? {
-        if let err = json["error"] as? [String: Any], let msg = err["message"] as? String {
-            return msg
-        }
-        return nil
-    }
-
-    private nonisolated static func doubleArg(_ value: Any?) -> Double? {
-        if let d = value as? Double { return d }
-        if let i = value as? Int { return Double(i) }
-        if let n = value as? NSNumber { return n.doubleValue }
-        if let s = value as? String { return Double(s) }
-        return nil
-    }
-
-    private nonisolated static func intArg(_ value: Any?) -> Int? {
-        if let i = value as? Int { return i }
-        if let d = value as? Double { return Int(d.rounded()) }
-        if let n = value as? NSNumber { return n.intValue }
-        if let s = value as? String { return Int(s) }
-        return nil
-    }
-
-    private nonisolated static func formatArgs(_ args: [String: Any]) -> String {
-        let pairs = args.keys.sorted().map { k -> String in
-            let v = args[k] ?? ""
-            let s = "\(v)"
-            return "\(k)=\(s.count > 60 ? String(s.prefix(60)) + "…" : s)"
-        }
-        return pairs.joined(separator: ", ")
-    }
-
-    private static let toolDeclarations: [[String: Any]] = [
-        [
-            "name": "click_at",
-            "description": "Click the mouse at normalized coordinates (0-1000) on the screen.",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "x": ["type": "NUMBER", "description": "Horizontal coordinate 0..1000 (0=left, 1000=right)"],
-                    "y": ["type": "NUMBER", "description": "Vertical coordinate 0..1000 (0=top, 1000=bottom)"],
-                    "button": ["type": "STRING", "description": "Mouse button: 'left' or 'right' (default 'left')"],
-                    "click_count": ["type": "INTEGER", "description": "1 for single click, 2 for double click"]
-                ],
-                "required": ["x", "y"]
-            ]
-        ],
-        [
-            "name": "move_mouse",
-            "description": "Move the mouse cursor to normalized coordinates (0-1000).",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "x": ["type": "NUMBER"],
-                    "y": ["type": "NUMBER"]
-                ],
-                "required": ["x", "y"]
-            ]
-        ],
-        [
-            "name": "drag_and_drop",
-            "description": "Drag from (from_x, from_y) to (to_x, to_y) in normalized coordinates (0-1000).",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "from_x": ["type": "NUMBER"],
-                    "from_y": ["type": "NUMBER"],
-                    "to_x": ["type": "NUMBER"],
-                    "to_y": ["type": "NUMBER"]
-                ],
-                "required": ["from_x", "from_y", "to_x", "to_y"]
-            ]
-        ],
-        [
-            "name": "type_text",
-            "description": "Type text into the currently focused field.",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "text": ["type": "STRING", "description": "Text to type"],
-                    "press_enter": ["type": "BOOLEAN", "description": "Press Return after typing"]
-                ],
-                "required": ["text"]
-            ]
-        ],
-        [
-            "name": "press_key",
-            "description": "Press a key or keyboard shortcut, e.g. ['command', 'space'], ['return'], ['escape'].",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "keys": [
-                        "type": "ARRAY",
-                        "items": ["type": "STRING"],
-                        "description": "List of modifiers and key name (command, shift, option, control, return, escape, tab, space, delete, up, down, left, right, a-z, 0-9, f1-f12)"
-                    ]
-                ],
-                "required": ["keys"]
-            ]
-        ],
-        [
-            "name": "scroll",
-            "description": "Scroll at normalized coordinates (x, y). Negative delta_y scrolls down, positive scrolls up.",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "x": ["type": "NUMBER"],
-                    "y": ["type": "NUMBER"],
-                    "delta_x": ["type": "INTEGER"],
-                    "delta_y": ["type": "INTEGER"]
-                ],
-                "required": ["x", "y", "delta_y"]
-            ]
-        ],
-        [
-            "name": "open_app",
-            "description": "Launch or activate a macOS application by name (e.g. 'Safari', 'Google Chrome', 'Terminal', 'Notes').",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "name": ["type": "STRING"]
-                ],
-                "required": ["name"]
-            ]
-        ],
-        [
-            "name": "run_shell",
-            "description": "Run a zsh shell command on this Mac and return its output.",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "command": ["type": "STRING"]
-                ],
-                "required": ["command"]
-            ]
-        ],
-        [
-            "name": "request_approval",
-            "description": "Pause execution and ask the user to approve a high-impact action (purchase, sending an email/message, deleting files, submitting an irreversible form).",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "title": ["type": "STRING", "description": "Short summary of the action requiring approval"],
-                    "reason": ["type": "STRING", "description": "Details of what will happen if approved"]
-                ],
-                "required": ["title", "reason"]
-            ]
-        ],
-        [
-            "name": "wait",
-            "description": "Wait for a short duration (0.2 to 10 seconds) for UI updates.",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "seconds": ["type": "NUMBER"]
-                ],
-                "required": ["seconds"]
-            ]
-        ],
-        [
-            "name": "screenshot",
-            "description": "Take a fresh screenshot without performing any action.",
-            "parameters": [
-                "type": "OBJECT",
-                "properties": [
-                    "reason": ["type": "STRING", "description": "Optional reason for capturing a screenshot"]
-                ]
-            ]
-        ]
-    ]
 }

@@ -5,7 +5,7 @@ import GhostMacShared
 import UserNotifications
 
 @MainActor
-final class StudioClient: ObservableObject {
+final class GhostMacClient: ObservableObject {
     @Published var profiles: [MacProfile] = []
     @Published var activeProfileId: UUID?
 
@@ -49,14 +49,14 @@ final class StudioClient: ObservableObject {
             if let savedURL = defaults.string(forKey: "studio.serverURL"), !savedURL.isEmpty {
                 initialURL = savedURL
             } else {
-                let legacyHost = defaults.string(forKey: "studio.host") ?? StudioControlDefaults.defaultHost
+                let legacyHost = defaults.string(forKey: "studio.host") ?? GhostMacDefaults.defaultHost
                 let legacyPort = defaults.integer(forKey: "studio.port")
-                let port = legacyPort > 0 ? legacyPort : StudioControlDefaults.defaultPort
+                let port = legacyPort > 0 ? legacyPort : GhostMacDefaults.defaultPort
                 initialURL = "http://\(legacyHost):\(port)"
             }
             let savedToken = defaults.string(forKey: "studio.token") ?? ""
             let initialToken = savedToken.isEmpty ? fileToken : savedToken
-            let initialModel = defaults.string(forKey: "studio.model") ?? StudioControlDefaults.defaultModel
+            let initialModel = defaults.string(forKey: "studio.model") ?? GhostMacDefaults.defaultModel
             loadedProfiles = [
                 MacProfile(name: "Work Mac", serverURL: initialURL, token: initialToken, model: initialModel)
             ]
@@ -127,11 +127,11 @@ final class StudioClient: ObservableObject {
         Task { await refreshAll() }
     }
 
-    func addNewProfile(name: String, serverURL: String, token: String, model: String = StudioControlDefaults.defaultModel) {
+    func addNewProfile(name: String, serverURL: String, token: String, model: String = GhostMacDefaults.defaultModel) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanURL = StudioURLHelper.normalizeHTTPBase(serverURL)
+        let cleanURL = GhostMacURL.normalizeHTTPBase(serverURL)
         let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? StudioControlDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? GhostMacDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = MacProfile(
             name: cleanName.isEmpty ? (URL(string: cleanURL)?.host ?? "Mac") : cleanName,
             serverURL: cleanURL,
@@ -208,7 +208,7 @@ final class StudioClient: ObservableObject {
     }
 
     var normalizedBaseURL: String {
-        StudioURLHelper.normalizeHTTPBase(serverURL)
+        GhostMacURL.normalizeHTTPBase(serverURL)
     }
 
     var displayHostName: String {
@@ -220,7 +220,7 @@ final class StudioClient: ObservableObject {
         serverURL = normalized
         let cleanName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? StudioControlDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? GhostMacDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
         if let activeId = activeProfileId, let idx = profiles.firstIndex(where: { $0.id == activeId }) {
             profiles[idx].name = cleanName.isEmpty ? displayHostName : cleanName
             profiles[idx].serverURL = normalized
@@ -357,7 +357,7 @@ final class StudioClient: ObservableObject {
         feedbackMessage = nil
         defer { isSendingPrompt = false }
 
-        let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: StudioControlDefaults.defaultMaxSteps)
+        let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: GhostMacDefaults.defaultMaxSteps)
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/prompt", method: "POST", body: body) else { return }
 

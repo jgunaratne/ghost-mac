@@ -1,6 +1,6 @@
 import Foundation
 
-public enum StudioControlDefaults {
+public enum GhostMacDefaults {
     public static let defaultHost = "studio.local"
     public static let defaultPort: Int = 7821
     public static let defaultModel = "gemini-4-neon"
@@ -123,7 +123,7 @@ public struct TaskMessage: Codable, Identifiable, Sendable, Equatable {
     }
 }
 
-public struct StudioTaskRecord: Codable, Identifiable, Sendable, Equatable {
+public struct GhostMacTaskRecord: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public var title: String
     public let createdAt: Date
@@ -140,7 +140,7 @@ public struct StudioTaskRecord: Codable, Identifiable, Sendable, Equatable {
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         state: AgentRunState = .running,
-        model: String = StudioControlDefaults.defaultModel,
+        model: String = GhostMacDefaults.defaultModel,
         messages: [TaskMessage] = [],
         logs: [AgentLogEntry] = [],
         lastSummary: String? = nil
@@ -227,7 +227,7 @@ public struct AgentStatusResponse: Codable, Sendable {
     public let logs: [AgentLogEntry]
     public let activeTaskId: UUID?
     public let pendingApproval: PendingApproval?
-    public let tasks: [StudioTaskRecord]
+    public let tasks: [GhostMacTaskRecord]
     public let schedules: [ScheduledTask]
 
     public init(
@@ -240,7 +240,7 @@ public struct AgentStatusResponse: Codable, Sendable {
         logs: [AgentLogEntry],
         activeTaskId: UUID? = nil,
         pendingApproval: PendingApproval? = nil,
-        tasks: [StudioTaskRecord] = [],
+        tasks: [GhostMacTaskRecord] = [],
         schedules: [ScheduledTask] = []
     ) {
         self.state = state
@@ -303,7 +303,7 @@ public struct MacProfile: Codable, Identifiable, Sendable, Equatable {
         name: String,
         serverURL: String,
         token: String,
-        model: String = StudioControlDefaults.defaultModel
+        model: String = GhostMacDefaults.defaultModel
     ) {
         self.id = id
         self.name = name
@@ -319,7 +319,7 @@ public struct PairingPayload: Codable, Sendable {
     public let token: String
     public let model: String
 
-    public init(name: String? = nil, serverURL: String, token: String, model: String = StudioControlDefaults.defaultModel) {
+    public init(name: String? = nil, serverURL: String, token: String, model: String = GhostMacDefaults.defaultModel) {
         self.name = name
         self.serverURL = serverURL
         self.token = token
@@ -327,13 +327,13 @@ public struct PairingPayload: Codable, Sendable {
     }
 }
 
-public enum StudioURLHelper {
+public enum GhostMacURL {
     /// Normalizes user input such as "studio.local", "studio.local:7821", "http://studio.local:7821",
     /// or "https://studio.example.com" into a clean HTTP base URL without a trailing slash.
-    public static func normalizeHTTPBase(_ raw: String, defaultPort: Int = StudioControlDefaults.defaultPort) -> String {
+    public static func normalizeHTTPBase(_ raw: String, defaultPort: Int = GhostMacDefaults.defaultPort) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty {
-            return "http://\(StudioControlDefaults.defaultHost):\(defaultPort)"
+            return "http://\(GhostMacDefaults.defaultHost):\(defaultPort)"
         }
         while s.hasSuffix("/") { s.removeLast() }
         if !s.contains("://") {
@@ -432,7 +432,7 @@ public enum TokenStore {
         if let envToken = ProcessInfo.processInfo.environment["GHOSTMAC_TOKEN"], !envToken.isEmpty {
             return envToken.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let fileToken = try? String(contentsOfFile: StudioControlDefaults.tokenFilePath, encoding: .utf8) {
+        if let fileToken = try? String(contentsOfFile: GhostMacDefaults.tokenFilePath, encoding: .utf8) {
             let trimmed = fileToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 return trimmed
@@ -443,7 +443,7 @@ public enum TokenStore {
 
     public static func saveToken(_ token: String) {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        try? trimmed.write(toFile: StudioControlDefaults.tokenFilePath, atomically: true, encoding: .utf8)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: StudioControlDefaults.tokenFilePath)
+        try? trimmed.write(toFile: GhostMacDefaults.tokenFilePath, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: GhostMacDefaults.tokenFilePath)
     }
 }

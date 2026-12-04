@@ -34,7 +34,7 @@ struct ContentView: View {
         return st == .running || st == .awaitingApproval
     }
 
-    var activeTask: StudioTaskRecord? {
+    var activeTask: GhostMacTaskRecord? {
         let targetId = selectedTaskId ?? client.status?.activeTaskId
         if let targetId, let found = client.status?.tasks.first(where: { $0.id == targetId }) {
             return found
