@@ -224,13 +224,8 @@ struct ContentView: View {
                 .controlSize(.small)
             }
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.orange.opacity(0.45), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .padding(14)
+        .ghostGlassCard(cornerRadius: 18, interactive: true, tint: .orange)
     }
 
     private func permissionsBanner(_ h: AgentHealth) -> some View {
@@ -573,51 +568,49 @@ struct ContentView: View {
                     }
                 }
 
-            HStack(spacing: 6) {
-                Button {
-                    interactMode.toggle()
-                    if !interactMode { rightClickNext = false }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: interactMode ? "hand.tap.fill" : "hand.tap")
-                            .font(.caption2)
-                        Text(interactMode ? "CONTROL ON" : "Control")
-                            .font(.caption2.bold().monospaced())
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(interactMode ? Color.cyan : Color.black.opacity(0.6))
-                    .foregroundStyle(interactMode ? .black : .white)
-                    .clipShape(Capsule())
-                }
-
-                if isRunning {
+            GhostGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
                     Button {
-                        Task { await client.stopTask() }
+                        interactMode.toggle()
+                        if !interactMode { rightClickNext = false }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "stop.fill")
-                                .font(.caption2)
-                            Text("STOP")
-                                .font(.caption2.bold().monospaced())
+                            Image(systemName: interactMode ? "hand.tap.fill" : "hand.tap")
+                                .font(.caption2.weight(.semibold))
+                            Text(interactMode ? "Control On" : "Control")
+                                .font(.caption2.weight(.semibold))
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.red.opacity(0.9))
-                        .clipShape(Capsule())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .foregroundStyle(interactMode ? .white : .primary)
+                        .ghostGlassCapsule(interactive: true, tint: interactMode ? .accentColor : nil)
                     }
-                }
 
-                Button {
-                    showFullscreen = true
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption)
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(.black.opacity(0.55))
-                        .clipShape(Circle())
+                    if isRunning {
+                        Button {
+                            Task { await client.stopTask() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "stop.fill")
+                                    .font(.caption2)
+                                Text("Stop")
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .ghostGlassCapsule(interactive: true, tint: .red)
+                        }
+                    }
+
+                    Button {
+                        showFullscreen = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 28, height: 28)
+                            .ghostGlassCircle(interactive: true)
+                    }
                 }
             }
             .padding(10)
@@ -652,24 +645,26 @@ struct ContentView: View {
             }
             .ignoresSafeArea()
 
-            VStack(spacing: 10) {
-                Button {
-                    showFullscreen = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title)
-                        .foregroundStyle(.white.opacity(0.85))
-                }
-                Button {
-                    rightClickNext.toggle()
-                } label: {
-                    Text(rightClickNext ? "R-Click ✓" : "R-Click")
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(rightClickNext ? Color.cyan : Color.black.opacity(0.6))
-                        .foregroundStyle(rightClickNext ? .black : .white)
-                        .clipShape(Capsule())
+            GhostGlassGroup(spacing: 10) {
+                VStack(spacing: 10) {
+                    Button {
+                        showFullscreen = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.headline.weight(.semibold))
+                            .frame(width: 38, height: 38)
+                            .ghostGlassCircle(interactive: true)
+                    }
+                    Button {
+                        rightClickNext.toggle()
+                    } label: {
+                        Text(rightClickNext ? "R-Click ✓" : "R-Click")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .foregroundStyle(rightClickNext ? .white : .primary)
+                            .ghostGlassCapsule(interactive: true, tint: rightClickNext ? .accentColor : nil)
+                    }
                 }
             }
             .padding()
@@ -678,103 +673,129 @@ struct ContentView: View {
 
     private var manualControlBar: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                TextField("Type directly onto \(client.displayHostName)…", text: $manualTypeText)
-                    .textFieldStyle(.roundedBorder)
+            HStack(spacing: 8) {
+                TextField("Type directly onto \(client.activeProfileName)…", text: $manualTypeText)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .ghostGlassCapsule(interactive: true)
                     .submitLabel(.send)
                     .onSubmit { sendManualText(pressEnter: true) }
-                Button("Type") { sendManualText(pressEnter: false) }
-                    .buttonStyle(.bordered)
-                    .disabled(manualTypeText.isEmpty)
-                Button("⏎") {
-                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["return"])) }
+
+                GhostGlassGroup(spacing: 6) {
+                    HStack(spacing: 6) {
+                        Button("Type") { sendManualText(pressEnter: false) }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .ghostGlassCapsule(interactive: true)
+                            .disabled(manualTypeText.isEmpty)
+                        Button("⏎") {
+                            Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["return"])) }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .ghostGlassCapsule(interactive: true)
+                    }
                 }
-                .buttonStyle(.bordered)
             }
 
-            HStack(spacing: 8) {
-                Button(rightClickNext ? "Right-Click ✓" : "Right-Click") {
-                    rightClickNext.toggle()
+            GhostGlassGroup(spacing: 6) {
+                HStack(spacing: 6) {
+                    glassKeyButton(rightClickNext ? "Right-Click ✓" : "Right-Click", tint: rightClickNext ? .accentColor : nil) {
+                        rightClickNext.toggle()
+                    }
+                    glassKeyButton("Esc") {
+                        Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
+                    }
+                    glassKeyButton("⌘Space") {
+                        Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
+                    }
+                    glassKeyButton("↑") {
+                        Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
+                    }
+                    glassKeyButton("↓") {
+                        Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
+                    }
                 }
-                .buttonStyle(.bordered)
-                .tint(rightClickNext ? .cyan : .secondary)
-                .controlSize(.small)
-
-                Button("Esc") {
-                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("⌘Space") {
-                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("↑") {
-                    Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("↓") {
-                    Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
         .padding(10)
-        .background(Color.cyan.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .ghostGlassCard(cornerRadius: 16)
+    }
+
+    private func glassKeyButton(_ title: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .foregroundStyle(tint != nil ? .white : .primary)
+                .ghostGlassCapsule(interactive: true, tint: tint)
+        }
     }
 
     private var promptBar: some View {
-        HStack(spacing: 6) {
-            Button {
-                speech.toggleRecording { text in
-                    promptText = text
-                }
-            } label: {
-                Image(systemName: speech.isRecording ? "mic.fill" : "mic")
-                    .foregroundStyle(speech.isRecording ? .white : .primary)
-                    .padding(8)
-                    .background(speech.isRecording ? Color.red : Color(.secondarySystemBackground))
-                    .clipShape(Circle())
-            }
-            .disabled(!client.isConnected)
-
-            TextField(activeTask != nil ? "Follow up or speak a task…" : "Tell Gemini Neon what to do…", text: $promptText)
-                .textFieldStyle(.roundedBorder)
-                .submitLabel(.send)
-                .disabled(!client.isConnected || client.isSendingPrompt)
-                .onSubmit { submitPrompt(newTask: false) }
-
-            if isRunning {
+        GhostGlassGroup(spacing: 8) {
+            HStack(spacing: 8) {
                 Button {
-                    Task { await client.stopTask() }
-                } label: {
-                    Image(systemName: "stop.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-            } else {
-                Button {
-                    submitPrompt(newTask: false)
-                } label: {
-                    Image(systemName: "paperplane.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
-
-                if activeTask != nil {
-                    Button {
-                        submitPrompt(newTask: true)
-                    } label: {
-                        Image(systemName: "plus.bubble")
+                    speech.toggleRecording { text in
+                        promptText = text
                     }
-                    .buttonStyle(.bordered)
+                } label: {
+                    Image(systemName: speech.isRecording ? "mic.fill" : "mic")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(speech.isRecording ? .white : .primary)
+                        .frame(width: 36, height: 36)
+                        .ghostGlassCircle(interactive: true, tint: speech.isRecording ? .red : nil)
+                }
+                .disabled(!client.isConnected)
+
+                HStack(spacing: 6) {
+                    TextField(activeTask != nil ? "Follow up or speak a task…" : "Tell Gemini Neon what to do…", text: $promptText)
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .submitLabel(.send)
+                        .disabled(!client.isConnected || client.isSendingPrompt)
+                        .onSubmit { submitPrompt(newTask: false) }
+
+                    if !isRunning && activeTask != nil {
+                        Button {
+                            submitPrompt(newTask: true)
+                        } label: {
+                            Image(systemName: "plus.circle")
+                                .font(.system(size: 18))
+                                .foregroundStyle(.secondary)
+                        }
+                        .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .ghostGlassCapsule(interactive: true)
+
+                if isRunning {
+                    Button {
+                        Task { await client.stopTask() }
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .ghostGlassCircle(interactive: true, tint: .red)
+                    }
+                } else {
+                    Button {
+                        submitPrompt(newTask: false)
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .ghostGlassCircle(interactive: true, tint: (!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt) ? .gray : .accentColor)
+                    }
                     .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                 }
             }
