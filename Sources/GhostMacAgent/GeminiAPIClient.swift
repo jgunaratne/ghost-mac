@@ -35,9 +35,14 @@ enum GeminiAPIClient {
             ]
         }
 
+        let extraContext = AgentBrainStore.shared.buildSystemContextBlock()
+        let fullSystemPrompt = extraContext.isEmpty
+            ? systemInstruction
+            : systemInstruction + "\n\n" + extraContext
+
         let body: [String: Any] = [
             "systemInstruction": [
-                "parts": [["text": systemInstruction]]
+                "parts": [["text": fullSystemPrompt]]
             ],
             "contents": contents,
             "tools": [
@@ -229,6 +234,52 @@ enum GeminiAPIClient {
                 "properties": [
                     "reason": ["type": "STRING", "description": "Optional reason for capturing a screenshot"]
                 ]
+            ]
+        ],
+        [
+            "name": "remember",
+            "description": "Save a durable preference, workflow note, or fact to persistent memory (~/.ghostmac/memory.md). Never store raw passwords in memory.",
+            "parameters": [
+                "type": "OBJECT",
+                "properties": [
+                    "fact": ["type": "STRING", "description": "Concise fact or preference to remember across future tasks"]
+                ],
+                "required": ["fact"]
+            ]
+        ],
+        [
+            "name": "read_skill",
+            "description": "Read the full Markdown instructions of a custom skill from ~/.ghostmac/skills/<name>.md.",
+            "parameters": [
+                "type": "OBJECT",
+                "properties": [
+                    "name": ["type": "STRING", "description": "Skill name (without .md extension)"]
+                ],
+                "required": ["name"]
+            ]
+        ],
+        [
+            "name": "save_skill",
+            "description": "Create or update a reusable custom skill at ~/.ghostmac/skills/<name>.md.",
+            "parameters": [
+                "type": "OBJECT",
+                "properties": [
+                    "name": ["type": "STRING", "description": "Short kebab-case skill name (e.g. check-bank, morning-briefing)"],
+                    "content": ["type": "STRING", "description": "Markdown instructions for the skill"]
+                ],
+                "required": ["name", "content"]
+            ]
+        ],
+        [
+            "name": "type_secret",
+            "description": "Securely type a secret stored in ~/.ghostmac/secrets.json by key name into the currently focused field without ever exposing the secret value.",
+            "parameters": [
+                "type": "OBJECT",
+                "properties": [
+                    "key": ["type": "STRING", "description": "Key name from the Local Secrets Vault"],
+                    "press_enter": ["type": "BOOLEAN", "description": "Press Return after typing the secret"]
+                ],
+                "required": ["key"]
             ]
         ]
     ]

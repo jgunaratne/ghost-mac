@@ -12,6 +12,8 @@ DerivedData/
 iOS/GhostMac/Resources/Defaults.json
 .ghostmac-token
 agent-config.json
+secrets.json
+memory.md
 tasks.json
 schedules.json
 

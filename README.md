@@ -43,3 +43,17 @@ Select your Apple Developer Team in Xcode and run on your iPhone/iPad. You can a
 
 ## Remote Access
 Expose `http://127.0.0.1:7821` on your host Mac over HTTPS/WSS (e.g., via Cloudflare Tunnel `cloudflared`), then set **Server** in GhostMac Settings to `https://your-subdomain.example.com`. All HTTP and WebSocket traffic remains protected by TLS and your bearer token.
+
+## Agent Memory, Custom Skills & Blind Secrets Vault
+On each controlled Mac, `GhostMacAgent` automatically loads three local files under `~/.ghostmac/`:
+
+- **Persistent Memory (`~/.ghostmac/memory.md`):** Preferences and workflow notes injected into every task. The agent can also add notes via its `remember(fact)` tool.
+- **Custom Skills (`~/.ghostmac/skills/<name>.md`):** Reusable Markdown playbooks (e.g. `check-bank.md`, `morning-briefing.md`). The agent discovers skill summaries automatically and loads full instructions on demand via `read_skill(name)` (or creates new ones via `save_skill(name, content)`).
+- **Blind Secrets Vault (`~/.ghostmac/secrets.json`, `chmod 600`):** Key-value JSON for passwords, usernames, or tokens:
+  ```json
+  {
+    "bank_user": "your-username",
+    "bank_pass": "your-password"
+  }
+  ```
+  Gemini **only** sees the key names (`bank_user`, `bank_pass`) — never the values. When it calls `type_secret(key, press_enter)`, `GhostMacAgent` types the secret locally into the focused field without ever sending the value to Gemini or logs.

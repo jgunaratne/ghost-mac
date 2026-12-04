@@ -574,6 +574,25 @@ final class GeminiNeonAgent: ObservableObject {
                         continue
                     }
 
+                    if call.name == "type_secret", let secretKey = call.args["key"] as? String {
+                        let decision = await waitForApproval(
+                            title: "Type secret '\(secretKey)'",
+                            detail: "GhostMacAgent will type the value of '\(secretKey)' from ~/.ghostmac/secrets.json into the focused field.",
+                            toolName: "type_secret",
+                            taskId: taskId
+                        )
+                        if Task.isCancelled { return }
+                        if !decision.approved {
+                            responseParts.append([
+                                "functionResponse": [
+                                    "name": call.name,
+                                    "response": ["ok": false, "error": "User denied typing secret '\(secretKey)'."]
+                                ]
+                            ])
+                            continue
+                        }
+                    }
+
                     if call.name == "run_shell", let cmd = call.args["command"] as? String, Self.isRiskyShellCommand(cmd) {
                         let decision = await waitForApproval(
                             title: "Approve shell command",
@@ -750,6 +769,33 @@ final class GeminiNeonAgent: ObservableObject {
 
                 case "screenshot":
                     return ["ok": true, "message": "Captured fresh screenshot"]
+
+                case "remember":
+                    let fact = (args["fact"] as? String) ?? ""
+                    let msg = AgentBrainStore.shared.appendMemory(fact)
+                    return ["ok": true, "message": msg]
+
+                case "read_skill":
+                    let skillName = (args["name"] as? String) ?? ""
+                    if let content = AgentBrainStore.shared.readSkill(name: skillName) {
+                        return ["ok": true, "name": skillName, "content": content]
+                    }
+                    return ["ok": false, "error": "Skill '\(skillName)' not found in ~/.ghostmac/skills/"]
+
+                case "save_skill":
+                    let skillName = (args["name"] as? String) ?? ""
+                    let content = (args["content"] as? String) ?? ""
+                    let msg = AgentBrainStore.shared.saveSkill(name: skillName, content: content)
+                    return ["ok": true, "message": msg]
+
+                case "type_secret":
+                    let key = (args["key"] as? String) ?? ""
+                    let pressEnter = (args["press_enter"] as? Bool) ?? false
+                    guard let secretVal = AgentBrainStore.shared.secretValue(forKey: key), !secretVal.isEmpty else {
+                        return ["ok": false, "error": "Secret key '\(key)' not found in ~/.ghostmac/secrets.json"]
+                    }
+                    try InputController.shared.typeText(secretVal, pressEnter: pressEnter)
+                    return ["ok": true, "message": "Typed secret '\(key)' (enter=\(pressEnter))"]
 
                 default:
                     return ["ok": false, "error": "Unknown tool: \(name)"]

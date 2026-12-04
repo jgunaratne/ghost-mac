@@ -169,6 +169,36 @@ final class GhostMacHTTPServer: @unchecked Sendable {
             let status = await MainActor.run { GeminiNeonAgent.shared.statusResponse() }
             return jsonResponse(status: 200, body: status)
 
+        case ("GET", "/memory"):
+            let mem = AgentBrainStore.shared.readMemory()
+            return jsonResponse(status: 200, body: ["memory": mem])
+
+        case ("POST", "/memory"):
+            if let obj = try? JSONSerialization.jsonObject(with: req.body) as? [String: Any],
+               let content = obj["memory"] as? String {
+                AgentBrainStore.shared.writeMemory(content)
+                return jsonResponse(status: 200, body: SimpleResponse(ok: true, message: "Saved memory.md"))
+            }
+            return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Expected {\"memory\":\"...\"}"))
+
+        case ("GET", "/skills"):
+            let list = AgentBrainStore.shared.listSkills().map { ["name": $0.name, "summary": $0.summary] }
+            return jsonResponse(status: 200, body: list)
+
+        case ("POST", "/skills"):
+            if let obj = try? JSONSerialization.jsonObject(with: req.body) as? [String: Any],
+               let name = obj["name"] as? String,
+               let content = obj["content"] as? String {
+                let msg = AgentBrainStore.shared.saveSkill(name: name, content: content)
+                return jsonResponse(status: 200, body: SimpleResponse(ok: true, message: msg))
+            }
+            return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Expected {\"name\":\"...\",\"content\":\"...\"}"))
+
+        case ("GET", "/secrets"):
+            // Only returns key names, NEVER secret values
+            let keys = AgentBrainStore.shared.listSecretKeys()
+            return jsonResponse(status: 200, body: ["keys": keys])
+
         case ("GET", "/screen"):
             let width = Int(req.queryItems["width"] ?? "640") ?? 640
             let quality = Double(req.queryItems["quality"] ?? "0.65") ?? 0.65
