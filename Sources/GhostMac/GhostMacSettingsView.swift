@@ -222,9 +222,16 @@ struct GhostMacSettingsView: View {
                             model: client.model
                         )
                         isSaving = false
-                        settingsFeedback = msg
                         if msg.hasPrefix("Saved") {
                             apiKeyDraft = ""
+                            settingsFeedback = nil
+                            if let onClose {
+                                onClose()
+                            } else {
+                                dismiss()
+                            }
+                        } else {
+                            settingsFeedback = msg
                         }
                     }
                 }
