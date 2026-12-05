@@ -5,6 +5,7 @@ import SwiftUI
 struct GhostMacPopoverView: View {
     @ObservedObject var client: GhostMacClient
     @ObservedObject var videoStream: H264VideoStreamClient
+    var manageViewingLifecycle: Bool = true
     var onOpenSettings: (() -> Void)? = nil
     var onOpenQuickFill: (() -> Void)? = nil
     var onOpenExpandedViewer: (() -> Void)? = nil
@@ -31,12 +32,16 @@ struct GhostMacPopoverView: View {
         .padding(14)
         .frame(width: 480)
         .onAppear {
-            client.beginViewing()
+            if manageViewingLifecycle {
+                client.beginViewing()
+            }
             installPopoverInputMonitors()
         }
         .onDisappear {
             removePopoverInputMonitors()
-            client.endViewing()
+            if manageViewingLifecycle {
+                client.endViewing()
+            }
         }
         .onChange(of: showActivity) { _, _ in
             invalidatePopoverShadow()

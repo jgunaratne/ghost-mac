@@ -121,6 +121,20 @@ final class H264StreamService: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         } catch {
             lock.withLock { self.isStarting = false }
             await stopCapture()
+            await restartCaptureIfSubscribersRemain(delayNanoseconds: 2_000_000_000)
+        }
+    }
+
+    private func restartCaptureIfSubscribersRemain(delayNanoseconds: UInt64) async {
+        try? await Task.sleep(nanoseconds: delayNanoseconds)
+        let shouldRestart = lock.withLock { () -> Bool in
+            guard !subscribers.isEmpty, stream == nil, !isStarting else { return false }
+            isStarting = true
+            forceNextKeyframe = true
+            return true
+        }
+        if shouldRestart {
+            await startCapture()
         }
     }
 
@@ -165,6 +179,7 @@ final class H264StreamService: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: 40))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 3.0))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: 1_800_000))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: 20))
         VTCompressionSessionPrepareToEncodeFrames(session)
@@ -215,6 +230,7 @@ final class H264StreamService: NSObject, SCStreamOutput, SCStreamDelegate, @unch
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task {
             await self.stopCapture()
+            await self.restartCaptureIfSubscribersRemain(delayNanoseconds: 1_000_000_000)
         }
     }
 

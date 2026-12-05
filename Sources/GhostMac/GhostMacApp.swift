@@ -4,11 +4,13 @@ import GhostMacShared
 import SwiftUI
 
 @MainActor
-final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     let client = GhostMacClient()
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var cancellables = Set<AnyCancellable>()
+    private var popoverIsViewing = false
+    private var expandedIsViewing = false
 
     private var expandedWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -32,6 +34,7 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             rootView: GhostMacPopoverView(
                 client: client,
                 videoStream: client.videoStream,
+                manageViewingLifecycle: false,
                 onOpenSettings: { [weak self] in self?.openSettingsWindow() },
                 onOpenQuickFill: { [weak self] in self?.openQuickFillWindow() },
                 onOpenExpandedViewer: { [weak self] in self?.openExpandedViewerWindow() }
@@ -92,8 +95,33 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         }
     }
 
+    func popoverWillShow(_ notification: Notification) {
+        if !popoverIsViewing {
+            popoverIsViewing = true
+            client.beginViewing()
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if popoverIsViewing {
+            popoverIsViewing = false
+            client.endViewing()
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let win = notification.object as? NSWindow, win === expandedWindow, expandedIsViewing {
+            expandedIsViewing = false
+            client.endViewing()
+        }
+    }
+
     func openExpandedViewerWindow() {
         popover.performClose(nil)
+        if !expandedIsViewing {
+            expandedIsViewing = true
+            client.beginViewing()
+        }
         if let win = expandedWindow {
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
@@ -103,6 +131,7 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             rootView: ExpandedViewerWindow(
                 client: client,
                 videoStream: client.videoStream,
+                manageViewingLifecycle: false,
                 onOpenQuickFill: { [weak self] in self?.openQuickFillWindow() }
             )
         )
@@ -112,6 +141,7 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         win.setContentSize(NSSize(width: 1120, height: 760))
         win.center()
         win.isReleasedWhenClosed = false
+        win.delegate = self
         expandedWindow = win
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)

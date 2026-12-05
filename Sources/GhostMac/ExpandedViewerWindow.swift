@@ -5,6 +5,7 @@ import SwiftUI
 struct ExpandedViewerWindow: View {
     @ObservedObject var client: GhostMacClient
     @ObservedObject var videoStream: H264VideoStreamClient
+    var manageViewingLifecycle: Bool = true
     var onOpenQuickFill: (() -> Void)? = nil
     @Environment(\.openWindow) private var openWindow
     @State private var clickMode: String = "click"
@@ -184,7 +185,9 @@ struct ExpandedViewerWindow: View {
         }
         .frame(minWidth: 700, minHeight: 540)
         .onAppear {
-            client.beginViewing()
+            if manageViewingLifecycle {
+                client.beginViewing()
+            }
             installInputMonitors()
             DispatchQueue.main.async {
                 if let win = NSApp.windows.first(where: { $0.title == "GhostMac Display" }),
@@ -197,7 +200,9 @@ struct ExpandedViewerWindow: View {
         }
         .onDisappear {
             removeInputMonitors()
-            client.endViewing()
+            if manageViewingLifecycle {
+                client.endViewing()
+            }
         }
     }
 

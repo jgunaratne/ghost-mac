@@ -17,7 +17,9 @@ public final class H264VideoStreamClient: ObservableObject {
     public let displayLayer = AVSampleBufferDisplayLayer()
 
     private var layers: [UUID: AVSampleBufferDisplayLayer] = [:]
+    private var layersAwaitingKeyframe: Set<UUID> = []
     private var lastKeyframeBuffer: CMSampleBuffer?
+    private var lastPacketAt: Date = .distantPast
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
@@ -28,7 +30,9 @@ public final class H264VideoStreamClient: ObservableObject {
     public init() {
         displayLayer.videoGravity = .resizeAspect
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 10
+        // Keep long-lived WebSocket open even when remote desktop is static
+        cfg.timeoutIntervalForRequest = 60
+        cfg.timeoutIntervalForResource = 0
         self.session = URLSession(configuration: cfg)
     }
 
@@ -37,6 +41,7 @@ public final class H264VideoStreamClient: ObservableObject {
         layer.videoGravity = .resizeAspect
         configureTimebase(for: layer)
         layers[id] = layer
+        layersAwaitingKeyframe.insert(id)
         if let key = lastKeyframeBuffer {
             layer.enqueue(key)
         }
@@ -59,6 +64,7 @@ public final class H264VideoStreamClient: ObservableObject {
 
     public func unregisterLayer(_ id: UUID) {
         layers.removeValue(forKey: id)
+        layersAwaitingKeyframe.remove(id)
     }
 
     public var isConnectedOrConnecting: Bool {
@@ -85,6 +91,7 @@ public final class H264VideoStreamClient: ObservableObject {
         let task = session.webSocketTask(with: request)
         self.webSocketTask = task
         self.hasReceivedKeyframe = false
+        self.lastPacketAt = Date()
         self.lastError = nil
         task.resume()
 
@@ -101,7 +108,11 @@ public final class H264VideoStreamClient: ObservableObject {
                     if error != nil {
                         Task { @MainActor in
                             guard let self, self.webSocketTask === task else { return }
-                            self.disconnect()
+                            // Only tear down on ping error if no video packets have arrived recently
+                            // (keeps compatibility with older agents that don't echo ping payloads).
+                            if Date().timeIntervalSince(self.lastPacketAt) > 15 {
+                                self.disconnect()
+                            }
                         }
                     }
                 }
@@ -118,9 +129,12 @@ public final class H264VideoStreamClient: ObservableObject {
         webSocketTask = nil
         isStreaming = false
         hasReceivedKeyframe = false
+        formatDescription = nil
         lastKeyframeBuffer = nil
+        layersAwaitingKeyframe = Set(layers.keys)
         for layer in layers.values {
             layer.flushAndRemoveImage()
+            configureTimebase(for: layer)
         }
     }
 
@@ -149,6 +163,7 @@ public final class H264VideoStreamClient: ObservableObject {
 
     private func handlePacket(_ data: Data) {
         guard data.count >= 2 else { return }
+        lastPacketAt = Date()
         let packetType = data[0]
 
         if packetType == H264PacketType.parameterSets.rawValue {
@@ -207,12 +222,6 @@ public final class H264VideoStreamClient: ObservableObject {
         if !hasReceivedKeyframe {
             guard isKeyframe else { return }
             hasReceivedKeyframe = true
-        }
-
-        if displayLayer.status == .failed {
-            displayLayer.flush()
-            hasReceivedKeyframe = isKeyframe
-            if !isKeyframe { return }
         }
 
         let payload = data.subdata(in: 2..<data.count)
@@ -283,25 +292,57 @@ public final class H264VideoStreamClient: ObservableObject {
             lastKeyframeBuffer = sampleBuffer
         }
 
-        let activeLayers: [AVSampleBufferDisplayLayer] = layers.isEmpty ? [displayLayer] : Array(layers.values)
-        for layer in activeLayers {
-            if layer.status == .failed {
-                layer.flush()
-                configureTimebase(for: layer)
-                if !isKeyframe, let key = lastKeyframeBuffer {
-                    layer.enqueue(key)
-                }
+        if layers.isEmpty {
+            enqueue(sampleBuffer: sampleBuffer, isKeyframe: isKeyframe, on: displayLayer, id: nil)
+        } else {
+            for (id, layer) in layers {
+                enqueue(sampleBuffer: sampleBuffer, isKeyframe: isKeyframe, on: layer, id: id)
             }
-            if !layer.isReadyForMoreMediaData {
-                layer.flush()
-            }
-            layer.enqueue(sampleBuffer)
         }
 
         if !isStreaming {
             isStreaming = true
             lastError = nil
         }
+    }
+
+    private func enqueue(
+        sampleBuffer: CMSampleBuffer,
+        isKeyframe: Bool,
+        on layer: AVSampleBufferDisplayLayer,
+        id: UUID?
+    ) {
+        if layer.status == .failed {
+            layer.flush()
+            configureTimebase(for: layer)
+            if !isKeyframe {
+                if let id { layersAwaitingKeyframe.insert(id) }
+                return
+            }
+        }
+
+        if let id, layersAwaitingKeyframe.contains(id) {
+            if isKeyframe {
+                layer.flush()
+                configureTimebase(for: layer)
+                layersAwaitingKeyframe.remove(id)
+            } else {
+                return
+            }
+        }
+
+        if !layer.isReadyForMoreMediaData {
+            if isKeyframe {
+                layer.flush()
+                configureTimebase(for: layer)
+            } else {
+                // Drop P-frame instead of flushing and feeding a P-frame into an empty decoder
+                if let id { layersAwaitingKeyframe.insert(id) }
+                return
+            }
+        }
+
+        layer.enqueue(sampleBuffer)
     }
 }
 

@@ -467,16 +467,15 @@ final class GhostMacHTTPServer: @unchecked Sendable {
                     cleanup()
                     return
                 }
-                if let data, data.count >= 2 {
-                    let opcode = data[0] & 0x0F
-                    if opcode == 0x08 { // Close frame
+                if let data, let parsed = Self.parseClientWebSocketFrame(data) {
+                    if parsed.opcode == 0x08 { // Close frame
                         let closeFrame = Self.makeWebSocketFrame(opcode: 0x08, payload: Data())
                         connection.send(content: closeFrame, completion: .contentProcessed { _ in
                             cleanup()
                         })
                         return
-                    } else if opcode == 0x09 { // Ping -> Pong
-                        let pong = Self.makeWebSocketFrame(opcode: 0x0A, payload: Data())
+                    } else if parsed.opcode == 0x09 { // Ping -> Pong (RFC 6455: must echo ping payload)
+                        let pong = Self.makeWebSocketFrame(opcode: 0x0A, payload: parsed.payload)
                         connection.send(content: pong, completion: .contentProcessed { _ in })
                     }
                 }
@@ -485,6 +484,45 @@ final class GhostMacHTTPServer: @unchecked Sendable {
         }
 
         readControlFrames()
+    }
+
+    private static func parseClientWebSocketFrame(_ data: Data) -> (opcode: UInt8, payload: Data)? {
+        guard data.count >= 2 else { return nil }
+        let opcode = data[0] & 0x0F
+        let masked = (data[1] & 0x80) != 0
+        var payloadLen = Int(data[1] & 0x7F)
+        var offset = 2
+
+        if payloadLen == 126 {
+            guard data.count >= 4 else { return nil }
+            payloadLen = (Int(data[2]) << 8) | Int(data[3])
+            offset = 4
+        } else if payloadLen == 127 {
+            guard data.count >= 10 else { return nil }
+            var u64: UInt64 = 0
+            for i in 2..<10 {
+                u64 = (u64 << 8) | UInt64(data[i])
+            }
+            guard u64 <= 65536 else { return nil }
+            payloadLen = Int(u64)
+            offset = 10
+        }
+
+        var maskKey: [UInt8] = []
+        if masked {
+            guard data.count >= offset + 4 else { return nil }
+            maskKey = [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]
+            offset += 4
+        }
+
+        guard data.count >= offset + payloadLen else { return nil }
+        var payload = Data(data[offset..<(offset + payloadLen)])
+        if masked {
+            for i in 0..<payload.count {
+                payload[i] ^= maskKey[i % 4]
+            }
+        }
+        return (opcode, payload)
     }
 
     private static func makeWebSocketFrame(opcode: UInt8, payload: Data) -> Data {
