@@ -5,6 +5,7 @@ import SwiftUI
 struct ExpandedViewerWindow: View {
     @ObservedObject var client: GhostMacClient
     @ObservedObject var videoStream: H264VideoStreamClient
+    var onOpenQuickFill: (() -> Void)? = nil
     @Environment(\.openWindow) private var openWindow
     @State private var clickMode: String = "click"
     @State private var manualTypeText = ""
@@ -53,7 +54,7 @@ struct ExpandedViewerWindow: View {
                 HStack(spacing: 8) {
                     if videoStream.isStreaming {
                         HStack(spacing: 5) {
-                            Circle().fill(.green).frame(width: 7, height: 7)
+                            Circle().fill(GhostMacTheme.liveDot).frame(width: 7, height: 7)
                                 .accessibilityHidden(true)
                             Text("LIVE")
                                 .font(.caption.bold())
@@ -118,8 +119,12 @@ struct ExpandedViewerWindow: View {
                 .accessibilityLabel("Open Spotlight with Command Space")
 
                 Button {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: "quick-fill")
+                    if let onOpenQuickFill {
+                        onOpenQuickFill()
+                    } else {
+                        NSApp.activate(ignoringOtherApps: true)
+                        openWindow(id: "quick-fill")
+                    }
                 } label: {
                     Label("Passwords", systemImage: "key.fill")
                 }
@@ -160,17 +165,16 @@ struct ExpandedViewerWindow: View {
                     .onSubmit { submitPrompt() }
 
                 if isRunning {
-                    Button("Stop") {
+                    Button {
                         Task { await client.stopTask() }
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill")
                     }
-                    .controlSize(.regular)
-                    .tint(GhostMacTheme.destructive)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GhostMacProminentButtonStyle(fill: GhostMacTheme.destructive))
+                    .accessibilityLabel("Stop running Gemini Neon task")
                 } else {
                     Button("Run") { submitPrompt() }
-                        .controlSize(.regular)
-                        .tint(GhostMacTheme.primaryAction)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(GhostMacProminentButtonStyle(fill: GhostMacTheme.primaryAction))
                         .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

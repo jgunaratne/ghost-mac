@@ -1,55 +1,181 @@
 import AppKit
+import Combine
 import GhostMacShared
 import SwiftUI
 
-@main
-struct GhostMacApp: App {
-    @StateObject private var client = GhostMacClient()
+@MainActor
+final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    let client = GhostMacClient()
+    private var statusItem: NSStatusItem?
+    private let popover = NSPopover()
+    private var cancellables = Set<AnyCancellable>()
 
-    init() {
+    private var expandedWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var quickFillWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+        }
+        statusItem = item
+
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+
+        let hostingController = NSHostingController(
+            rootView: GhostMacPopoverView(
+                client: client,
+                videoStream: client.videoStream,
+                onOpenSettings: { [weak self] in self?.openSettingsWindow() },
+                onOpenQuickFill: { [weak self] in self?.openQuickFillWindow() },
+                onOpenExpandedViewer: { [weak self] in self?.openExpandedViewerWindow() }
+            )
+        )
+        hostingController.sizingOptions = .preferredContentSize
+        popover.contentViewController = hostingController
+
+        client.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateStatusIcon()
+            }
+            .store(in: &cancellables)
+
+        updateStatusIcon()
     }
 
-    var body: some Scene {
-        MenuBarExtra {
-            GhostMacPopoverView(client: client, videoStream: client.videoStream)
-        } label: {
-            if client.needsAttention {
-                HStack(spacing: 2) {
-                    Image(systemName: "bell.badge.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.red, .primary)
-                    Text("!")
-                        .font(.caption2.bold())
-                }
-                .accessibilityLabel("GhostMac: approval needed")
-            } else if !client.isConnected {
-                Image(systemName: "display.trianglebadge.exclamationmark")
-                    .accessibilityLabel("GhostMac: offline")
-            } else if client.status?.state == .running {
-                Image(systemName: "sparkles.tv.fill")
-                    .accessibilityLabel("GhostMac: task running")
-            } else {
-                Image(systemName: "display")
-                    .accessibilityLabel("GhostMac: connected")
-            }
-        }
-        .menuBarExtraStyle(.window)
+    private func updateStatusIcon() {
+        guard let button = statusItem?.button else { return }
 
-        Window("GhostMac Display", id: "expanded-viewer") {
-            ExpandedViewerWindow(client: client, videoStream: client.videoStream)
+        if client.needsAttention {
+            let config = NSImage.SymbolConfiguration(paletteColors: [.systemRed, .labelColor])
+            let img = NSImage(systemSymbolName: "bell.badge.fill", accessibilityDescription: "GhostMac: approval needed")?
+                .withSymbolConfiguration(config)
+            img?.isTemplate = false
+            button.image = img
+            button.title = " !"
+            button.imagePosition = .imageLeading
+        } else if !client.isConnected {
+            let img = NSImage(systemSymbolName: "display.trianglebadge.exclamationmark", accessibilityDescription: "GhostMac: offline")
+            img?.isTemplate = true
+            button.image = img
+            button.title = ""
+            button.imagePosition = .imageOnly
+        } else if client.status?.state == .running {
+            let img = NSImage(systemSymbolName: "sparkles.tv.fill", accessibilityDescription: "GhostMac: task running")
+            img?.isTemplate = true
+            button.image = img
+            button.title = ""
+            button.imagePosition = .imageOnly
+        } else {
+            let img = NSImage(systemSymbolName: "display", accessibilityDescription: "GhostMac: connected")
+            img?.isTemplate = true
+            button.image = img
+            button.title = ""
+            button.imagePosition = .imageOnly
         }
+    }
 
-        Window("GhostMac Settings", id: "settings") {
-            GhostMacSettingsView(client: client)
+    @objc private func togglePopover(_ sender: Any?) {
+        guard let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(sender)
+        } else {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
         }
-        .windowResizability(.contentSize)
-        .defaultPosition(.center)
+    }
 
-        Window("GhostMac Quick Fill", id: "quick-fill") {
-            GhostMacQuickFillWindow(client: client)
+    func openExpandedViewerWindow() {
+        popover.performClose(nil)
+        if let win = expandedWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            return
         }
-        .windowResizability(.contentSize)
-        .defaultPosition(.center)
+        let hc = NSHostingController(
+            rootView: ExpandedViewerWindow(
+                client: client,
+                videoStream: client.videoStream,
+                onOpenQuickFill: { [weak self] in self?.openQuickFillWindow() }
+            )
+        )
+        let win = NSWindow(contentViewController: hc)
+        win.title = "GhostMac Display"
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        win.setContentSize(NSSize(width: 1120, height: 760))
+        win.center()
+        win.isReleasedWhenClosed = false
+        expandedWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    func openSettingsWindow() {
+        popover.performClose(nil)
+        if let win = settingsWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
+        let hc = NSHostingController(
+            rootView: GhostMacSettingsView(
+                client: client,
+                onClose: { [weak self] in self?.settingsWindow?.close() }
+            )
+        )
+        hc.sizingOptions = .preferredContentSize
+        let win = NSWindow(contentViewController: hc)
+        win.title = "GhostMac Settings"
+        win.styleMask = [.titled, .closable]
+        win.center()
+        win.isReleasedWhenClosed = false
+        settingsWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    func openQuickFillWindow() {
+        popover.performClose(nil)
+        if let win = quickFillWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
+        let hc = NSHostingController(
+            rootView: GhostMacQuickFillWindow(
+                client: client,
+                onClose: { [weak self] in self?.quickFillWindow?.close() }
+            )
+        )
+        hc.sizingOptions = .preferredContentSize
+        let win = NSWindow(contentViewController: hc)
+        win.title = "GhostMac Quick Fill"
+        win.styleMask = [.titled, .closable]
+        win.center()
+        win.isReleasedWhenClosed = false
+        quickFillWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+}
+
+@main
+@MainActor
+enum GhostMacMain {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = GhostMacAppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
     }
 }

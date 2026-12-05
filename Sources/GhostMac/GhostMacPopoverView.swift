@@ -5,6 +5,9 @@ import SwiftUI
 struct GhostMacPopoverView: View {
     @ObservedObject var client: GhostMacClient
     @ObservedObject var videoStream: H264VideoStreamClient
+    var onOpenSettings: (() -> Void)? = nil
+    var onOpenQuickFill: (() -> Void)? = nil
+    var onOpenExpandedViewer: (() -> Void)? = nil
     @Environment(\.openWindow) private var openWindow
     @State private var promptText = ""
     @State private var showActivity = true
@@ -41,13 +44,21 @@ struct GhostMacPopoverView: View {
     }
 
     private func openSettingsWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        openWindow(id: "settings")
+        if let onOpenSettings {
+            onOpenSettings()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "settings")
+        }
     }
 
     private func openQuickFillWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        openWindow(id: "quick-fill")
+        if let onOpenQuickFill {
+            onOpenQuickFill()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "quick-fill")
+        }
     }
 
     private func invalidatePopoverShadow() {
@@ -65,7 +76,8 @@ struct GhostMacPopoverView: View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .fill(statusColor.opacity(0.16))
+                    .fill(statusColor.opacity(0.18))
+                    .overlay(Circle().stroke(statusColor.opacity(0.35), lineWidth: 1))
                     .frame(width: 28, height: 28)
                 Image(systemName: client.isConnected ? (isRunning ? "sparkles" : "desktopcomputer") : "wifi.slash")
                     .font(.callout.weight(.semibold))
@@ -121,11 +133,8 @@ struct GhostMacPopoverView: View {
                         Task { await client.stopTask() }
                     } label: {
                         Label("Stop", systemImage: "stop.fill")
-                            .font(.callout.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(GhostMacTheme.destructive)
-                    .controlSize(.regular)
+                    .buttonStyle(GhostMacProminentButtonStyle(fill: GhostMacTheme.destructive))
                     .help("Stop running Gemini Neon task")
                     .accessibilityLabel("Stop running Gemini Neon task")
                 }
@@ -139,8 +148,12 @@ struct GhostMacPopoverView: View {
                 }
 
                 toolbarIconButton(systemName: "arrow.up.left.and.arrow.down.right", help: "Expand to full screen") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: "expanded-viewer")
+                    if let onOpenExpandedViewer {
+                        onOpenExpandedViewer()
+                    } else {
+                        NSApp.activate(ignoringOtherApps: true)
+                        openWindow(id: "expanded-viewer")
+                    }
                 }
 
                 toolbarIconButton(
@@ -173,12 +186,12 @@ struct GhostMacPopoverView: View {
     }
 
     private var statusColor: Color {
-        guard client.isConnected else { return GhostMacTheme.destructive }
-        if client.needsAttention { return GhostMacTheme.warning }
+        guard client.isConnected else { return GhostMacTheme.destructiveForeground }
+        if client.needsAttention { return GhostMacTheme.warningForeground }
         if let h = client.health, (!h.hasApiKey || !h.screenRecordingGranted || !h.accessibilityGranted) {
-            return GhostMacTheme.warning
+            return GhostMacTheme.warningForeground
         }
-        return isRunning ? GhostMacTheme.primaryAction : GhostMacTheme.success
+        return isRunning ? GhostMacTheme.primaryForeground : GhostMacTheme.successForeground
     }
 
     private var headerSubtitle: String {
@@ -391,7 +404,7 @@ struct GhostMacPopoverView: View {
                 if videoStream.isStreaming {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(Color.green)
+                            .fill(GhostMacTheme.liveDot)
                             .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
                         Text("LIVE")
@@ -467,7 +480,8 @@ struct GhostMacPopoverView: View {
                 } label: {
                     Image(systemName: "stop.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(.red)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, GhostMacTheme.destructive)
                 }
                 .buttonStyle(.plain)
                 .help("Stop Gemini Neon")
@@ -533,9 +547,7 @@ struct GhostMacPopoverView: View {
                 Button("Approve / Continue") {
                     Task { await client.sendApproval(id: approval.id, approved: true) }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(GhostMacTheme.primaryAction)
-                .controlSize(.regular)
+                .buttonStyle(GhostMacProminentButtonStyle(fill: GhostMacTheme.primaryAction))
 
                 Button("Deny") {
                     Task { await client.sendApproval(id: approval.id, approved: false) }
@@ -576,7 +588,7 @@ struct GhostMacPopoverView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.footnote)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(GhostMacTheme.successForeground)
                                 .accessibilityHidden(true)
                             Text("Done")
                                 .font(.footnote.weight(.semibold))
@@ -924,10 +936,10 @@ struct GhostMacPopoverView: View {
     private func color(for kind: LogEntryKind) -> Color {
         switch kind {
         case .info: return .secondary
-        case .thought: return .accentColor
-        case .action: return .blue
-        case .result: return .green
-        case .error: return .red
+        case .thought: return GhostMacTheme.primaryForeground
+        case .action: return GhostMacTheme.primaryForeground
+        case .result: return GhostMacTheme.successForeground
+        case .error: return GhostMacTheme.destructiveForeground
         }
     }
 }

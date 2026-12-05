@@ -4,6 +4,7 @@ import SwiftUI
 
 struct GhostMacSettingsView: View {
     @ObservedObject var client: GhostMacClient
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var apiKeyDraft = ""
     @State private var showPairingQR = false
@@ -205,7 +206,11 @@ struct GhostMacSettingsView: View {
                 }
                 Spacer()
                 Button("Close") {
-                    dismiss()
+                    if let onClose {
+                        onClose()
+                    } else {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut(.cancelAction)
 
@@ -223,8 +228,7 @@ struct GhostMacSettingsView: View {
                         }
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(GhostMacTheme.primaryAction)
+                .buttonStyle(GhostMacProminentButtonStyle(fill: GhostMacTheme.primaryAction))
                 .disabled(isSaving)
                 .keyboardShortcut(.defaultAction)
             }

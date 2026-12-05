@@ -3,6 +3,7 @@ import SwiftUI
 
 struct GhostMacQuickFillWindow: View {
     @ObservedObject var client: GhostMacClient
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -10,7 +11,13 @@ struct GhostMacQuickFillWindow: View {
             targetName: client.activeProfileName,
             sendInput: { req in await client.sendInput(req) },
             saveAgentSecrets: { secrets in await client.saveRemoteSecrets(secrets) },
-            onClose: { dismiss() }
+            onClose: {
+                if let onClose {
+                    onClose()
+                } else {
+                    dismiss()
+                }
+            }
         )
         .padding(18)
         .frame(width: 460)
@@ -83,9 +90,7 @@ struct MacQuickFillView: View {
                     Button("User → Tab → Pass") {
                         Task { await typeLogin(user: username, pass: password, submit: pressEnterAfter) }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(GhostMacTheme.primaryAction)
-                    .controlSize(.regular)
+                    .buttonStyle(GhostMacProminentButtonStyle(fill: GhostMacTheme.primaryAction))
                     .disabled(username.isEmpty || password.isEmpty || isSending)
                     .accessibilityLabel("Type username, press Tab, then type password")
 
@@ -170,9 +175,7 @@ struct MacQuickFillView: View {
                                             Button("Fill") {
                                                 Task { await typeLogin(user: item.username, pass: item.secret, submit: pressEnterAfter) }
                                             }
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(GhostMacTheme.primaryAction)
-                                            .controlSize(.regular)
+                                            .buttonStyle(GhostMacProminentButtonStyle(fill: GhostMacTheme.primaryAction))
                                             .accessibilityLabel("Fill username and password for \(item.label)")
                                         }
                                         if !item.username.isEmpty {
