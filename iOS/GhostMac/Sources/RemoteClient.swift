@@ -30,6 +30,8 @@ final class RemoteClient: ObservableObject {
     private var lastObservedState: AgentRunState = .idle
     private let session: URLSession
     private let decoder: JSONDecoder
+    private var inputQueue: [ManualInputRequest] = []
+    private var inputDrainTask: Task<Void, Never>?
 
     init() {
         let defaults = UserDefaults.standard
@@ -394,6 +396,36 @@ final class RemoteClient: ObservableObject {
         guard let req = makeRequest(path: "/stop", method: "POST") else { return }
         _ = try? await session.data(for: req)
         await refreshAll()
+    }
+
+    /// Queues manual input events so rapid typing and key combos arrive in strict FIFO order.
+    func enqueueInput(_ input: ManualInputRequest) {
+        if input.action == "type",
+           input.pressEnter != true,
+           let newText = input.text,
+           let last = inputQueue.last,
+           last.action == "type",
+           last.pressEnter != true,
+           let lastText = last.text {
+            inputQueue[inputQueue.count - 1] = ManualInputRequest(
+                action: "type",
+                text: lastText + newText,
+                pressEnter: false
+            )
+        } else {
+            inputQueue.append(input)
+        }
+
+        if inputDrainTask == nil {
+            inputDrainTask = Task { [weak self] in
+                guard let self else { return }
+                while !self.inputQueue.isEmpty {
+                    let next = self.inputQueue.removeFirst()
+                    await self.sendInput(next)
+                }
+                self.inputDrainTask = nil
+            }
+        }
     }
 
     func sendInput(_ input: ManualInputRequest) async {

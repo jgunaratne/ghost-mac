@@ -23,6 +23,8 @@ struct ContentView: View {
     @State private var rightClickNext = false
     @State private var manualTypeText = ""
     @State private var lastTapPoint: CGPoint?
+    @State private var inlineZoomScale: CGFloat = 1.0
+    @State private var inlinePanOffset: CGSize = .zero
 
     // New schedule sheet
     @State private var showNewSchedule = false
@@ -531,64 +533,65 @@ struct ContentView: View {
                 .fill(Color.black)
                 .frame(height: 225)
                 .overlay {
-                    ZStack {
-                        H264DisplayView(streamClient: videoStream)
-                            .clipShape(RoundedRectangle(cornerRadius: 13))
-                            .opacity(videoStream.isStreaming ? 1 : 0)
-
-                        if !videoStream.isStreaming {
-                            if let img = client.fallbackImage {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .clipShape(RoundedRectangle(cornerRadius: 13))
-                            } else {
-                                VStack(spacing: 8) {
-                                    Image(systemName: client.isConnected ? "display" : "wifi.slash")
-                                        .font(.title)
-                                        .foregroundStyle(.secondary)
-                                    Text(client.connectionError ?? client.screenError ?? videoStream.lastError ?? "Connecting to \(client.displayHostName)…")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.center)
-                                        .padding(.horizontal)
-                                }
+                    ZoomableRemoteScreenView(
+                        videoStream: videoStream,
+                        fallbackImage: client.fallbackImage,
+                        placeholderText: client.connectionError ?? client.screenError ?? videoStream.lastError ?? "Connecting to \(client.displayHostName)…",
+                        isConnected: client.isConnected,
+                        interactionEnabled: interactMode,
+                        lastTapPoint: lastTapPoint,
+                        zoomScale: $inlineZoomScale,
+                        panOffset: $inlinePanOffset,
+                        onTap: { location, size in
+                            handleTap(location: location, size: size)
+                        },
+                        onNonInteractiveTap: {
+                            if videoStream.isStreaming || client.fallbackImage != nil {
+                                showFullscreen = true
                             }
                         }
-
-                        if interactMode {
-                            GeometryReader { geo in
-                                Color.clear
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { location in
-                                        handleTap(location: location, size: geo.size)
-                                    }
-                                if let pt = lastTapPoint {
-                                    Circle()
-                                        .stroke(Color.cyan, lineWidth: 2.5)
-                                        .frame(width: 28, height: 28)
-                                        .position(pt)
-                                        .allowsHitTesting(false)
-                                }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if interactMode && inlineZoomScale > 1.01 {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                inlineZoomScale = 1.0
+                                inlinePanOffset = .zero
                             }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                    .font(.caption2.weight(.semibold))
+                                Text(String(format: "%.1f×", inlineZoomScale))
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 30)
+                            .ghostGlassCapsule(interactive: true)
                         }
+                        .padding(10)
+                        .accessibilityLabel("Reset zoom to 1x")
                     }
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
                         .stroke(interactMode ? Color.cyan : Color.clear, lineWidth: 2)
                 )
-                .onTapGesture {
-                    if !interactMode && (videoStream.isStreaming || client.fallbackImage != nil) {
-                        showFullscreen = true
-                    }
-                }
 
             GhostGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
                         interactMode.toggle()
-                        if !interactMode { rightClickNext = false }
+                        if !interactMode {
+                            rightClickNext = false
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                inlineZoomScale = 1.0
+                                inlinePanOffset = .zero
+                            }
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: interactMode ? "hand.tap.fill" : "hand.tap")
@@ -649,70 +652,16 @@ struct ContentView: View {
     }
 
     private var fullscreenDisplay: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            GeometryReader { geo in
-                ZStack {
-                    if videoStream.isStreaming {
-                        H264DisplayView(streamClient: videoStream)
-                    } else if let img = client.fallbackImage {
-                        Image(uiImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                    }
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { location in
-                            handleTap(location: location, size: geo.size)
-                        }
-                    if let pt = lastTapPoint {
-                        Circle()
-                            .stroke(Color.cyan, lineWidth: 3)
-                            .frame(width: 34, height: 34)
-                            .position(pt)
-                            .allowsHitTesting(false)
-                    }
-                }
+        FullscreenRemoteDisplayView(
+            client: client,
+            videoStream: videoStream,
+            isPresented: $showFullscreen,
+            rightClickNext: $rightClickNext,
+            lastTapPoint: lastTapPoint,
+            onTap: { location, size in
+                handleTap(location: location, size: size)
             }
-            .ignoresSafeArea()
-
-            GhostGlassGroup(spacing: 10) {
-                VStack(spacing: 10) {
-                    Button {
-                        showFullscreen = false
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .ghostGlassCircle(interactive: true)
-                    }
-                    .accessibilityLabel("Close full screen display")
-                    Button {
-                        showQuickFill = true
-                    } label: {
-                        Image(systemName: "key.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .ghostGlassCircle(interactive: true)
-                    }
-                    .accessibilityLabel("Quick Fill passwords and 2FA")
-                    Button {
-                        rightClickNext.toggle()
-                    } label: {
-                        Text(rightClickNext ? "R-Click ✓" : "R-Click")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
-                            .ghostGlassCapsule(interactive: true, tint: rightClickNext ? .accentColor : nil)
-                    }
-                    .accessibilityLabel(rightClickNext ? "Right click armed for next tap" : "Arm right click for next tap")
-                }
-            }
-            .padding()
-        }
+        )
     }
 
     private var manualControlBar: some View {
@@ -721,6 +670,8 @@ struct ContentView: View {
                 TextField("Type directly onto \(client.activeProfileName)…", text: $manualTypeText)
                     .textFieldStyle(.plain)
                     .font(.subheadline)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .ghostGlassCapsule(interactive: true)
@@ -737,12 +688,20 @@ struct ContentView: View {
                             .ghostGlassCapsule(interactive: true)
                             .disabled(manualTypeText.isEmpty)
                             .accessibilityLabel("Type text onto \(client.activeProfileName)")
-                        Button("⏎") {
-                            Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["return"])) }
+                        Button("⌫") {
+                            client.enqueueInput(ManualInputRequest(action: "key", keys: ["delete"]))
                         }
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .frame(minWidth: 44, minHeight: 36)
+                        .frame(minWidth: 40, minHeight: 36)
+                        .ghostGlassCapsule(interactive: true)
+                        .accessibilityLabel("Press Delete key")
+                        Button("⏎") {
+                            client.enqueueInput(ManualInputRequest(action: "key", keys: ["return"]))
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(minWidth: 40, minHeight: 36)
                         .ghostGlassCapsule(interactive: true)
                         .accessibilityLabel("Press Return key")
                     }
@@ -756,16 +715,19 @@ struct ContentView: View {
                             rightClickNext.toggle()
                         }
                         glassKeyButton("Esc", accessibilityLabel: "Press Escape key") {
-                            Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
+                            client.enqueueInput(ManualInputRequest(action: "key", keys: ["escape"]))
+                        }
+                        glassKeyButton("Tab", accessibilityLabel: "Press Tab key") {
+                            client.enqueueInput(ManualInputRequest(action: "key", keys: ["tab"]))
                         }
                         glassKeyButton("⌘Space", accessibilityLabel: "Open Spotlight") {
-                            Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
+                            client.enqueueInput(ManualInputRequest(action: "key", keys: ["command", "space"]))
                         }
                         glassKeyButton("↑", accessibilityLabel: "Scroll up") {
-                            Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
+                            client.enqueueInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5))
                         }
                         glassKeyButton("↓", accessibilityLabel: "Scroll down") {
-                            Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
+                            client.enqueueInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5))
                         }
                     }
                 }
@@ -997,8 +959,8 @@ struct ContentView: View {
         lastTapPoint = location
         let action = rightClickNext ? "right_click" : "click"
         rightClickNext = false
+        client.enqueueInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
         Task {
-            await client.sendInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
             try? await Task.sleep(nanoseconds: 450_000_000)
             if lastTapPoint == location {
                 lastTapPoint = nil
@@ -1010,9 +972,7 @@ struct ContentView: View {
         let text = manualTypeText
         guard !text.isEmpty else { return }
         manualTypeText = ""
-        Task {
-            await client.sendInput(ManualInputRequest(action: "type", text: text, pressEnter: pressEnter))
-        }
+        client.enqueueInput(ManualInputRequest(action: "type", text: text, pressEnter: pressEnter))
     }
 
     private func submitPrompt(newTask: Bool) {
