@@ -39,6 +39,9 @@ struct ExpandedViewerWindow: View {
                             .onTapGesture { location in
                                 handleTap(location: location, size: geo.size)
                             }
+                        SecondaryClickCatcher { location in
+                            handleTap(location: location, size: geo.size, action: "right_click")
+                        }
 
                         if let pt = lastClickIndicator {
                             Circle()
@@ -234,7 +237,7 @@ struct ExpandedViewerWindow: View {
         }
     }
 
-    private func handleTap(location: CGPoint, size: CGSize) {
+    private func handleTap(location: CGPoint, size: CGSize, action overrideAction: String? = nil) {
         if let onFocusDisplay {
             onFocusDisplay()
         } else {
@@ -253,7 +256,7 @@ struct ExpandedViewerWindow: View {
         ) else { return }
 
         lastClickIndicator = location
-        let action = clickMode
+        let action = overrideAction ?? clickMode
         clickMode = "click"
         client.enqueueInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
         Task {

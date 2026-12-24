@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -49,6 +50,47 @@ final class InputController: @unchecked Sendable {
         }
     }
 
+    /// Synthetic clicks don't reliably activate a background app, which leaves subsequent
+    /// keystrokes going to whichever app was already frontmost. Explicitly activate the app
+    /// (and raise the window) under the click point first.
+    private func activateApp(at pt: CGPoint) {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.5)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(pt.x), Float(pt.y), &hit) == .success,
+              let element = hit else { return }
+
+        // Resolve the pid through the window: web content can be hosted in a helper process.
+        var windowRef: CFTypeRef?
+        var window: AXUIElement?
+        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &windowRef) == .success,
+           let ref = windowRef, CFGetTypeID(ref) == AXUIElementGetTypeID() {
+            window = (ref as! AXUIElement)
+        }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window ?? element, &pid) == .success,
+              let app = NSRunningApplication(processIdentifier: pid),
+              app.activationPolicy == .regular else { return }
+
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.5)
+        func isFrontmost() -> Bool {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(appElement, kAXFrontmostAttribute as CFString, &value) == .success
+                && (value as? Bool) == true
+        }
+        guard !isFrontmost() else { return }
+
+        if let window {
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+        AXUIElementSetAttributeValue(appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        let deadline = Date().addingTimeInterval(0.5)
+        while !isFrontmost(), Date() < deadline {
+            usleep(20_000)
+        }
+    }
+
     func clickAt(normX: Double, normY: Double, button: String = "left", clickCount: Int = 1) throws {
         guard hasAccessibilityPermission() else { throw InputError.accessibilityDenied }
         let pt = denormalize(x: normX, y: normY)
@@ -60,6 +102,10 @@ final class InputController: @unchecked Sendable {
         if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: mouseButton) {
             move.post(tap: .cghidEventTap)
             usleep(25_000)
+        }
+
+        if !isRight {
+            activateApp(at: pt)
         }
 
         let count = max(1, min(3, clickCount))

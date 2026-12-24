@@ -387,6 +387,9 @@ struct GhostMacPopoverView: View {
                                     .onTapGesture { location in
                                         handleDisplayTap(location: location, size: geo.size)
                                     }
+                                SecondaryClickCatcher { location in
+                                    handleDisplayTap(location: location, size: geo.size, action: "right_click")
+                                }
                                 if let pt = lastClickIndicator {
                                     Circle()
                                         .stroke(Color.accentColor, lineWidth: 2)
@@ -754,7 +757,7 @@ struct GhostMacPopoverView: View {
         .accessibilityLabel(help)
     }
 
-    private func handleDisplayTap(location: CGPoint, size: CGSize) {
+    private func handleDisplayTap(location: CGPoint, size: CGSize, action overrideAction: String? = nil) {
         if let onFocusDisplay {
             onFocusDisplay()
         } else {
@@ -773,7 +776,7 @@ struct GhostMacPopoverView: View {
         ) else { return }
 
         lastClickIndicator = location
-        let action = clickMode
+        let action = overrideAction ?? clickMode
         clickMode = "click"
         client.enqueueInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
         Task {
