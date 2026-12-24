@@ -7,14 +7,12 @@ struct ExpandedViewerWindow: View {
     @ObservedObject var videoStream: H264VideoStreamClient
     var manageViewingLifecycle: Bool = true
     var onOpenQuickFill: (() -> Void)? = nil
+    var onFocusDisplay: (() -> Void)? = nil
     @Environment(\.openWindow) private var openWindow
     @State private var clickMode: String = "click"
     @State private var manualTypeText = ""
     @State private var promptText = ""
     @State private var lastClickIndicator: CGPoint?
-    @State private var keyMonitor: Any?
-    @State private var scrollMonitor: Any?
-    @State private var lastScrollSent = Date.distantPast
 
     var isRunning: Bool {
         let st = client.status?.state ?? client.health?.state
@@ -88,9 +86,39 @@ struct ExpandedViewerWindow: View {
                 .padding(12)
             }
 
+            if let msg = client.feedbackMessage, !msg.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .accessibilityHidden(true)
+                    Text(msg)
+                        .font(.footnote)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        client.feedbackMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss message")
+                    .accessibilityLabel("Dismiss alert message")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.red.opacity(0.14))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Alert: \(msg)")
+            }
+
             Divider()
 
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 Button(clickMode == "double_click" ? "2× Click ✓" : "2× Click") {
                     clickMode = (clickMode == "double_click") ? "click" : "double_click"
                 }
@@ -108,13 +136,13 @@ struct ExpandedViewerWindow: View {
                 .accessibilityValue(clickMode == "right_click" ? "Active" : "Inactive")
 
                 Button("Esc") {
-                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
+                    client.enqueueInput(ManualInputRequest(action: "key", keys: ["escape"]))
                 }
                 .controlSize(.small)
                 .accessibilityLabel("Send Escape key")
 
                 Button("⌘Space") {
-                    Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
+                    client.enqueueInput(ManualInputRequest(action: "key", keys: ["command", "space"]))
                 }
                 .controlSize(.small)
                 .accessibilityLabel("Open Spotlight with Command Space")
@@ -134,34 +162,36 @@ struct ExpandedViewerWindow: View {
                 .accessibilityLabel("Quick Fill Passwords, 2FA, and Keychain")
 
                 Button("↑") {
-                    Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
+                    client.enqueueInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5))
                 }
                 .controlSize(.small)
                 .accessibilityLabel("Scroll up")
 
                 Button("↓") {
-                    Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
+                    client.enqueueInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5))
                 }
                 .controlSize(.small)
                 .accessibilityLabel("Scroll down")
 
-                TextField("Type directly onto \(client.activeProfileName)…", text: $manualTypeText)
+                TextField("Type directly onto \(client.activeProfileName)…", text: $manualTypeText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
+                    .lineLimit(1...4)
                     .frame(maxWidth: 220)
                     .accessibilityLabel("Type text directly onto \(client.activeProfileName)")
                     .onSubmit {
                         let t = manualTypeText
                         guard !t.isEmpty else { return }
                         manualTypeText = ""
-                        Task { await client.sendInput(ManualInputRequest(action: "type", text: t, pressEnter: true)) }
+                        client.enqueueInput(ManualInputRequest(action: "type", text: t, pressEnter: true))
                     }
 
                 Divider().frame(height: 18)
 
-                TextField("Gemini Neon prompt…", text: $promptText)
+                TextField("Gemini Neon prompt…", text: $promptText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
+                    .lineLimit(1...6)
                     .accessibilityLabel("Prompt for Gemini Neon")
                     .onSubmit { submitPrompt() }
 
@@ -188,7 +218,6 @@ struct ExpandedViewerWindow: View {
             if manageViewingLifecycle {
                 client.beginViewing()
             }
-            installInputMonitors()
             DispatchQueue.main.async {
                 if let win = NSApp.windows.first(where: { $0.title == "GhostMac Display" }),
                    let screen = NSScreen.main {
@@ -199,70 +228,19 @@ struct ExpandedViewerWindow: View {
             }
         }
         .onDisappear {
-            removeInputMonitors()
             if manageViewingLifecycle {
                 client.endViewing()
             }
         }
     }
 
-    private func installInputMonitors() {
-        removeInputMonitors()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let win = NSApp.keyWindow, win.title == "GhostMac Display" else {
-                return event
-            }
-            if win.firstResponder is NSTextView {
-                return event
-            }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "q" {
-                return event
-            }
-            if let inputReq = KeyEventMapper.map(event) {
-                Task { await client.sendInput(inputReq) }
-                return nil
-            }
-            return event
-        }
-
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard let win = NSApp.keyWindow, win.title == "GhostMac Display" else {
-                return event
-            }
-            if win.firstResponder is NSTextView {
-                return event
-            }
-            let now = Date()
-            if now.timeIntervalSince(lastScrollSent) < 0.08 {
-                return nil
-            }
-            let dy = Int32(event.scrollingDeltaY.rounded())
-            let dx = Int32(event.scrollingDeltaX.rounded())
-            guard dx != 0 || dy != 0 else { return event }
-            lastScrollSent = now
-            let clampedDy = max(-10, min(10, dy / 3 == 0 ? (dy > 0 ? 1 : -1) : dy / 3))
-            let clampedDx = max(-10, min(10, dx / 3))
-            Task {
-                await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: clampedDx, deltaY: clampedDy))
-            }
-            return nil
-        }
-    }
-
-    private func removeInputMonitors() {
-        if let m = keyMonitor {
-            NSEvent.removeMonitor(m)
-            keyMonitor = nil
-        }
-        if let m = scrollMonitor {
-            NSEvent.removeMonitor(m)
-            scrollMonitor = nil
-        }
-    }
-
     private func handleTap(location: CGPoint, size: CGSize) {
-        NSApp.keyWindow?.makeFirstResponder(nil)
+        if let onFocusDisplay {
+            onFocusDisplay()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
         let dw = client.health?.displayWidth ?? 1440
         let dh = client.health?.displayHeight ?? 2560
         guard let norm = DisplayCoordinateMapper.normalize(
@@ -277,8 +255,8 @@ struct ExpandedViewerWindow: View {
         lastClickIndicator = location
         let action = clickMode
         clickMode = "click"
+        client.enqueueInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
         Task {
-            await client.sendInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
             try? await Task.sleep(nanoseconds: 450_000_000)
             if lastClickIndicator == location {
                 lastClickIndicator = nil

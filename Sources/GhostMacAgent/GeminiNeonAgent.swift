@@ -5,6 +5,7 @@ struct AgentConfigFile: Codable {
     var apiKey: String
     var model: String
     var autoApprove: Bool?
+    var maxSteps: Int?
 }
 
 @MainActor
@@ -18,6 +19,7 @@ final class GeminiNeonAgent: ObservableObject {
     @Published var currentPrompt: String? = nil
     @Published var stepCount: Int = 0
     @Published var maxSteps: Int = GhostMacDefaults.defaultMaxSteps
+    @Published var configuredMaxSteps: Int = GhostMacDefaults.defaultMaxSteps
     @Published var lastSummary: String? = nil
     @Published var logs: [AgentLogEntry] = []
 
@@ -78,10 +80,14 @@ final class GeminiNeonAgent: ObservableObject {
                 self.model = cfg.model
             }
             self.autoApprove = cfg.autoApprove ?? false
+            if let ms = cfg.maxSteps {
+                self.configuredMaxSteps = GhostMacDefaults.clampMaxSteps(ms)
+                self.maxSteps = self.configuredMaxSteps
+            }
         }
     }
 
-    func saveConfig(apiKey: String? = nil, model: String? = nil, autoApprove: Bool? = nil) {
+    func saveConfig(apiKey: String? = nil, model: String? = nil, autoApprove: Bool? = nil, maxSteps: Int? = nil) {
         if let key = apiKey {
             self.apiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -91,12 +97,27 @@ final class GeminiNeonAgent: ObservableObject {
         if let auto = autoApprove {
             self.autoApprove = auto
         }
-        let cfg = AgentConfigFile(apiKey: self.apiKey, model: self.model, autoApprove: self.autoApprove)
+        if let ms = maxSteps {
+            self.configuredMaxSteps = GhostMacDefaults.clampMaxSteps(ms)
+            if state != .running && state != .awaitingApproval {
+                self.maxSteps = self.configuredMaxSteps
+            }
+        }
+        let cfg = AgentConfigFile(
+            apiKey: self.apiKey,
+            model: self.model,
+            autoApprove: self.autoApprove,
+            maxSteps: self.configuredMaxSteps
+        )
         if let data = try? JSONEncoder().encode(cfg) {
             try? data.write(to: URL(fileURLWithPath: configFilePath), options: .atomic)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configFilePath)
         }
-        appendLog(kind: .info, title: "Configuration updated", detail: "Model: \(self.model) • Auto-Approve: \(self.autoApprove ? "On" : "Off")")
+        appendLog(
+            kind: .info,
+            title: "Configuration updated",
+            detail: "Model: \(self.model) • Max Steps: \(self.configuredMaxSteps) • Auto-Approve: \(self.autoApprove ? "On" : "Off")"
+        )
     }
 
     // MARK: - Persistent Tasks & Schedules
@@ -209,7 +230,8 @@ final class GeminiNeonAgent: ObservableObject {
             displayHeight: size.height,
             currentPrompt: currentPrompt,
             stepCount: stepCount,
-            autoApprove: autoApprove
+            autoApprove: autoApprove,
+            maxSteps: configuredMaxSteps
         )
     }
 
@@ -338,7 +360,7 @@ final class GeminiNeonAgent: ObservableObject {
         let runModel = (modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? modelOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
             : self.model
-        let stepsLimit = max(1, min(100, maxStepsOverride ?? GhostMacDefaults.defaultMaxSteps))
+        let stepsLimit = GhostMacDefaults.clampMaxSteps(maxStepsOverride ?? configuredMaxSteps)
 
         let taskRecord = GhostMacTaskRecord(
             title: trimmedPrompt,
@@ -372,14 +394,14 @@ final class GeminiNeonAgent: ObservableObject {
         return SimpleResponse(ok: true, message: "Started task on \(runModel)")
     }
 
-    func continueTask(taskId: UUID?, message: String) -> SimpleResponse {
+    func continueTask(taskId: UUID?, message: String, maxStepsOverride: Int? = nil) -> SimpleResponse {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return SimpleResponse(ok: false, message: "Message cannot be empty.")
         }
         let targetId = taskId ?? activeTaskId ?? tasks.first?.id
         guard let tid = targetId, let idx = tasks.firstIndex(where: { $0.id == tid }) else {
-            return startPrompt(trimmed)
+            return startPrompt(trimmed, maxStepsOverride: maxStepsOverride)
         }
         let key = effectiveApiKey
         guard !key.isEmpty else {
@@ -389,7 +411,7 @@ final class GeminiNeonAgent: ObservableObject {
         cancelActiveTaskSilently()
 
         let runModel = self.model
-        let stepsLimit = GhostMacDefaults.defaultMaxSteps
+        let stepsLimit = GhostMacDefaults.clampMaxSteps(maxStepsOverride ?? configuredMaxSteps)
 
         // Move task to top of inbox
         var record = tasks.remove(at: idx)

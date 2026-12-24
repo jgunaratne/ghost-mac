@@ -30,9 +30,19 @@ enum KeyEventMapper {
             return ManualInputRequest(action: "key", keys: modKeys + [special])
         }
 
-        // Modifier shortcut like Cmd+C, Cmd+V, Cmd+A, Ctrl+C
+        // Modifier shortcut like Cmd+C, Cmd+V, Cmd+A, Cmd+Shift+[, Ctrl+C
         if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {
-            if let ch = event.charactersIgnoringModifiers?.lowercased(), !ch.isEmpty {
+            if let raw = event.charactersIgnoringModifiers?.lowercased(), !raw.isEmpty {
+                // NSEvent.charactersIgnoringModifiers still applies Shift to punctuation/digits;
+                // normalize back to the unshifted key name expected by InputController.keyCodeMap.
+                let unshifted: [String: String] = [
+                    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5",
+                    "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
+                    "_": "-", "+": "=", "{": "[", "}": "]", "|": "\\",
+                    ":": ";", "\"": "'", "<": ",", ">": ".", "?": "/",
+                    "~": "`"
+                ]
+                let ch = unshifted[raw] ?? raw
                 return ManualInputRequest(action: "key", keys: modKeys + [ch])
             }
             return nil

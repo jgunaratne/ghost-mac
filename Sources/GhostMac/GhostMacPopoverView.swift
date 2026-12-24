@@ -9,15 +9,16 @@ struct GhostMacPopoverView: View {
     var onOpenSettings: (() -> Void)? = nil
     var onOpenQuickFill: (() -> Void)? = nil
     var onOpenExpandedViewer: (() -> Void)? = nil
+    var onFocusDisplay: (() -> Void)? = nil
     @Environment(\.openWindow) private var openWindow
     @State private var promptText = ""
     @State private var showActivity = true
-    @State private var interactMode = true
     @State private var clickMode: String = "click" // "click", "double_click", "right_click"
     @State private var lastClickIndicator: CGPoint?
-    @State private var popoverKeyMonitor: Any?
-    @State private var popoverScrollMonitor: Any?
-    @State private var lastPopoverScrollSent = Date.distantPast
+
+    private var interactMode: Bool {
+        client.popoverInteractMode
+    }
 
     var isRunning: Bool {
         let st = client.status?.state ?? client.health?.state
@@ -35,10 +36,8 @@ struct GhostMacPopoverView: View {
             if manageViewingLifecycle {
                 client.beginViewing()
             }
-            installPopoverInputMonitors()
         }
         .onDisappear {
-            removePopoverInputMonitors()
             if manageViewingLifecycle {
                 client.endViewing()
             }
@@ -208,7 +207,7 @@ struct GhostMacPopoverView: View {
         }
         if isRunning {
             let step = client.status?.stepCount ?? client.health?.stepCount ?? 0
-            let maxS = client.status?.maxSteps ?? GhostMacDefaults.defaultMaxSteps
+            let maxS = client.status?.maxSteps ?? client.maxSteps
             return "Running • Step \(step) of \(maxS)"
         }
         if let h = client.health {
@@ -429,8 +428,8 @@ struct GhostMacPopoverView: View {
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
-                        interactMode.toggle()
-                        if !interactMode { clickMode = "click" }
+                        client.popoverInteractMode.toggle()
+                        if !client.popoverInteractMode { clickMode = "click" }
                     }
                 } label: {
                     HStack(spacing: 5) {
@@ -460,19 +459,24 @@ struct GhostMacPopoverView: View {
     }
 
     private var promptInputBar: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .bottom, spacing: 8) {
             Image(systemName: "sparkles")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
+                .frame(height: 26)
                 .padding(.leading, 4)
                 .accessibilityHidden(true)
 
             TextField(
                 client.status?.activeTaskId != nil ? "Follow up with Gemini Neon…" : "Ask Gemini Neon to do something…",
-                text: $promptText
+                text: $promptText,
+                axis: .vertical
             )
             .textFieldStyle(.plain)
             .font(.body)
+            .lineLimit(1...6)
+            .padding(.vertical, 4)
+            .frame(minHeight: 26)
             .disabled(!client.isConnected || client.isSendingPrompt)
             .accessibilityLabel(client.status?.activeTaskId != nil ? "Follow-up prompt for Gemini Neon" : "Prompt for Gemini Neon")
             .onSubmit {
@@ -487,6 +491,7 @@ struct GhostMacPopoverView: View {
                         .font(.title3)
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.white, GhostMacTheme.destructive)
+                        .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
                 .help("Stop Gemini Neon")
@@ -499,6 +504,7 @@ struct GhostMacPopoverView: View {
                         Image(systemName: "plus.circle")
                             .font(.body)
                             .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
                     }
                     .buttonStyle(.plain)
                     .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
@@ -697,19 +703,19 @@ struct GhostMacPopoverView: View {
                 clickMode = (clickMode == "right_click") ? "click" : "right_click"
             }
             keycapButton(label: "Esc", help: "Send Escape") {
-                Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["escape"])) }
+                client.enqueueInput(ManualInputRequest(action: "key", keys: ["escape"]))
             }
             keycapButton(label: "⌘Space", help: "Open Spotlight") {
-                Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["command", "space"])) }
+                client.enqueueInput(ManualInputRequest(action: "key", keys: ["command", "space"]))
             }
             keycapButton(label: "⏎", help: "Send Return") {
-                Task { await client.sendInput(ManualInputRequest(action: "key", keys: ["return"])) }
+                client.enqueueInput(ManualInputRequest(action: "key", keys: ["return"]))
             }
             keycapButton(label: "↑", help: "Scroll Up") {
-                Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5)) }
+                client.enqueueInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: 5))
             }
             keycapButton(label: "↓", help: "Scroll Down") {
-                Task { await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5)) }
+                client.enqueueInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: 0, deltaY: -5))
             }
 
             Spacer()
@@ -749,7 +755,12 @@ struct GhostMacPopoverView: View {
     }
 
     private func handleDisplayTap(location: CGPoint, size: CGSize) {
-        NSApp.keyWindow?.makeFirstResponder(nil)
+        if let onFocusDisplay {
+            onFocusDisplay()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
         let dw = client.health?.displayWidth ?? 1440
         let dh = client.health?.displayHeight ?? 2560
         guard let norm = DisplayCoordinateMapper.normalize(
@@ -764,75 +775,12 @@ struct GhostMacPopoverView: View {
         lastClickIndicator = location
         let action = clickMode
         clickMode = "click"
+        client.enqueueInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
         Task {
-            await client.sendInput(ManualInputRequest(action: action, x: norm.x, y: norm.y))
             try? await Task.sleep(nanoseconds: 450_000_000)
             if lastClickIndicator == location {
                 lastClickIndicator = nil
             }
-        }
-    }
-
-    private func installPopoverInputMonitors() {
-        removePopoverInputMonitors()
-        popoverKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard interactMode else { return event }
-            guard let win = NSApp.keyWindow,
-                  win.title != "GhostMac Display",
-                  win.title != "GhostMac Settings",
-                  win.title != "GhostMac Quick Fill" else {
-                return event
-            }
-            if win.firstResponder is NSTextView {
-                return event
-            }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "q" {
-                return event
-            }
-            if let inputReq = KeyEventMapper.map(event) {
-                Task { await client.sendInput(inputReq) }
-                return nil
-            }
-            return event
-        }
-
-        popoverScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard interactMode else { return event }
-            guard let win = NSApp.keyWindow,
-                  win.title != "GhostMac Display",
-                  win.title != "GhostMac Settings",
-                  win.title != "GhostMac Quick Fill" else {
-                return event
-            }
-            if win.firstResponder is NSTextView {
-                return event
-            }
-            let now = Date()
-            if now.timeIntervalSince(lastPopoverScrollSent) < 0.08 {
-                return nil
-            }
-            let dy = Int32(event.scrollingDeltaY.rounded())
-            let dx = Int32(event.scrollingDeltaX.rounded())
-            guard dx != 0 || dy != 0 else { return event }
-            lastPopoverScrollSent = now
-            let clampedDy = max(-10, min(10, dy / 3 == 0 ? (dy > 0 ? 1 : -1) : dy / 3))
-            let clampedDx = max(-10, min(10, dx / 3))
-            Task {
-                await client.sendInput(ManualInputRequest(action: "scroll", x: 500, y: 500, deltaX: clampedDx, deltaY: clampedDy))
-            }
-            return nil
-        }
-    }
-
-    private func removePopoverInputMonitors() {
-        if let m = popoverKeyMonitor {
-            NSEvent.removeMonitor(m)
-            popoverKeyMonitor = nil
-        }
-        if let m = popoverScrollMonitor {
-            NSEvent.removeMonitor(m)
-            popoverScrollMonitor = nil
         }
     }
 

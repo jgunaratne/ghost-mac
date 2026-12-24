@@ -234,7 +234,7 @@ final class GhostMacHTTPServer: @unchecked Sendable {
                 return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Invalid JSON payload"))
             }
             await MainActor.run {
-                GeminiNeonAgent.shared.saveConfig(apiKey: payload.apiKey, model: payload.model, autoApprove: payload.autoApprove)
+                GeminiNeonAgent.shared.saveConfig(apiKey: payload.apiKey, model: payload.model, autoApprove: payload.autoApprove, maxSteps: payload.maxSteps)
             }
             return jsonResponse(status: 200, body: SimpleResponse(ok: true, message: "Configuration saved on this Mac"))
 
@@ -243,7 +243,7 @@ final class GhostMacHTTPServer: @unchecked Sendable {
                 return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Invalid JSON payload"))
             }
             let result = await MainActor.run {
-                GeminiNeonAgent.shared.continueTask(taskId: payload.taskId, message: payload.message)
+                GeminiNeonAgent.shared.continueTask(taskId: payload.taskId, message: payload.message, maxStepsOverride: payload.maxSteps)
             }
             return jsonResponse(status: result.ok ? 200 : 400, body: result)
 

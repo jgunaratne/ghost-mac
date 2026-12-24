@@ -12,6 +12,7 @@ final class RemoteClient: ObservableObject {
     @Published var serverURL: String
     @Published var token: String
     @Published var model: String
+    @Published var maxSteps: Int
     @Published var autoApprove: Bool = false
 
     @Published var isConnected = false
@@ -68,6 +69,7 @@ final class RemoteClient: ObservableObject {
         self.serverURL = active.serverURL
         self.token = active.token.isEmpty ? (bundled?.token ?? "") : active.token
         self.model = active.model
+        self.maxSteps = GhostMacDefaults.clampMaxSteps(active.maxSteps ?? GhostMacDefaults.defaultMaxSteps)
 
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 8
@@ -104,6 +106,7 @@ final class RemoteClient: ObservableObject {
         serverURL = target.serverURL
         token = target.token
         model = target.model
+        maxSteps = GhostMacDefaults.clampMaxSteps(target.maxSteps ?? GhostMacDefaults.defaultMaxSteps)
         persistProfiles()
 
         isConnected = false
@@ -119,7 +122,13 @@ final class RemoteClient: ObservableObject {
         startPolling()
     }
 
-    func addNewProfile(name: String, serverURL: String, token: String, model: String = GhostMacDefaults.defaultModel) {
+    func addNewProfile(
+        name: String,
+        serverURL: String,
+        token: String,
+        model: String = GhostMacDefaults.defaultModel,
+        maxSteps: Int = GhostMacDefaults.defaultMaxSteps
+    ) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = GhostMacURL.normalizeHTTPBase(serverURL)
         let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -128,7 +137,8 @@ final class RemoteClient: ObservableObject {
             name: cleanName.isEmpty ? (URL(string: cleanURL)?.host ?? "Mac") : cleanName,
             serverURL: cleanURL,
             token: cleanToken,
-            model: cleanModel
+            model: cleanModel,
+            maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps)
         )
         profiles.append(profile)
         persistProfiles()
@@ -186,11 +196,14 @@ final class RemoteClient: ObservableObject {
         let cleanName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? GhostMacDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanMaxSteps = GhostMacDefaults.clampMaxSteps(maxSteps)
+        maxSteps = cleanMaxSteps
         if let activeId = activeProfileId, let idx = profiles.firstIndex(where: { $0.id == activeId }) {
             profiles[idx].name = cleanName.isEmpty ? displayHostName : cleanName
             profiles[idx].serverURL = normalized
             profiles[idx].token = cleanToken
             profiles[idx].model = cleanModel
+            profiles[idx].maxSteps = cleanMaxSteps
         }
         persistProfiles()
     }
@@ -325,7 +338,7 @@ final class RemoteClient: ObservableObject {
         feedbackMessage = nil
         defer { isSendingPrompt = false }
 
-        let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: GhostMacDefaults.defaultMaxSteps)
+        let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/prompt", method: "POST", body: body) else { return }
 
@@ -347,7 +360,7 @@ final class RemoteClient: ObservableObject {
         feedbackMessage = nil
         defer { isSendingPrompt = false }
 
-        let payload = FollowUpRequest(taskId: taskId ?? status?.activeTaskId, message: trimmed)
+        let payload = FollowUpRequest(taskId: taskId ?? status?.activeTaskId, message: trimmed, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/followup", method: "POST", body: body) else { return }
 
@@ -454,11 +467,19 @@ final class RemoteClient: ObservableObject {
         }
     }
 
-    func pushRemoteConfig(apiKey: String?, model: String, autoApprove: Bool? = nil) async -> String {
+    func pushRemoteConfig(apiKey: String?, model: String, autoApprove: Bool? = nil, maxSteps: Int? = nil) async -> String {
+        if let maxSteps {
+            self.maxSteps = GhostMacDefaults.clampMaxSteps(maxSteps)
+        }
         saveSettings()
         videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
         let keyToSend = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? apiKey : nil
-        let payload = ConfigUpdateRequest(apiKey: keyToSend, model: model, autoApprove: autoApprove ?? self.autoApprove)
+        let payload = ConfigUpdateRequest(
+            apiKey: keyToSend,
+            model: model,
+            autoApprove: autoApprove ?? self.autoApprove,
+            maxSteps: self.maxSteps
+        )
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/config", method: "POST", body: body) else {
             return "Invalid server URL"

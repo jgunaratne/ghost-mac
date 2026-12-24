@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var showFullscreen = false
     @State private var showQRScanner = false
     @State private var apiKeyDraft = ""
+    @State private var maxStepsDraft = ""
     @State private var settingsFeedback: String?
 
     @State private var interactMode = false
@@ -768,10 +769,12 @@ struct ContentView: View {
                 .disabled(!client.isConnected)
                 .accessibilityLabel(speech.isRecording ? "Stop voice dictation" : "Start voice dictation")
 
-                HStack(spacing: 6) {
-                    TextField(activeTask != nil ? "Follow up or speak a task…" : "Tell Gemini Neon what to do…", text: $promptText)
+                HStack(alignment: .bottom, spacing: 6) {
+                    TextField(activeTask != nil ? "Follow up or speak a task…" : "Tell Gemini Neon what to do…", text: $promptText, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.body)
+                        .lineLimit(1...6)
+                        .padding(.vertical, 8)
                         .submitLabel(.send)
                         .disabled(!client.isConnected || client.isSendingPrompt)
                         .onSubmit { submitPrompt(newTask: false) }
@@ -783,6 +786,7 @@ struct ContentView: View {
                             Image(systemName: "plus.circle")
                                 .font(.title3)
                                 .foregroundStyle(.secondary)
+                                .frame(height: 44)
                         }
                         .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                         .accessibilityLabel("Start as a new task")
@@ -877,10 +881,28 @@ struct ContentView: View {
                         .autocorrectionDisabled()
                 }
 
-                Section("Gemini Neon") {
+                Section {
                     TextField("Model", text: $client.model)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    HStack {
+                        Text("Max Steps")
+                        Spacer()
+                        TextField("\(GhostMacDefaults.defaultMaxSteps)", text: $maxStepsDraft)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                            .accessibilityLabel("Maximum steps per run")
+                            .onChange(of: maxStepsDraft) { _, newValue in
+                                let digits = newValue.filter(\.isNumber)
+                                if digits != newValue {
+                                    maxStepsDraft = digits
+                                }
+                                if let parsed = Int(digits) {
+                                    client.maxSteps = GhostMacDefaults.clampMaxSteps(parsed)
+                                }
+                            }
+                    }
                     SecureField(client.health?.hasApiKey == true ? "•••••••• (configured)" : "Gemini API Key", text: $apiKeyDraft)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -893,6 +915,10 @@ struct ContentView: View {
                             }
                         }
                     ))
+                } header: {
+                    Text("Gemini Neon")
+                } footer: {
+                    Text("Max steps per run: 1–\(GhostMacDefaults.maxAllowedSteps) (default \(GhostMacDefaults.defaultMaxSteps)).")
                 }
 
                 if let settingsFeedback {
@@ -911,7 +937,15 @@ struct ContentView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task {
-                            let msg = await client.pushRemoteConfig(apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft, model: client.model)
+                            let parsedSteps = Int(maxStepsDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                                ?? GhostMacDefaults.defaultMaxSteps
+                            let clampedSteps = GhostMacDefaults.clampMaxSteps(parsedSteps)
+                            maxStepsDraft = String(clampedSteps)
+                            let msg = await client.pushRemoteConfig(
+                                apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft,
+                                model: client.model,
+                                maxSteps: clampedSteps
+                            )
                             settingsFeedback = msg
                             if msg.hasPrefix("Saved") {
                                 apiKeyDraft = ""
@@ -920,6 +954,12 @@ struct ContentView: View {
                         }
                     }
                 }
+            }
+            .onAppear {
+                maxStepsDraft = String(client.maxSteps)
+            }
+            .onChange(of: client.activeProfileId) { _, _ in
+                maxStepsDraft = String(client.maxSteps)
             }
             .sheet(isPresented: $showQRScanner) {
                 NavigationStack {

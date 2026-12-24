@@ -4,9 +4,14 @@ public enum GhostMacDefaults {
     public static let defaultHost = "studio.local"
     public static let defaultPort: Int = 7821
     public static let defaultModel = "gemini-4-neon"
-    public static let defaultMaxSteps = 50
+    public static let defaultMaxSteps = 100
+    public static let maxAllowedSteps = 1000
     public static let tokenFilePath = ("~/.ghostmac-token" as NSString).expandingTildeInPath
     public static let configDirPath = ("~/.ghostmac" as NSString).expandingTildeInPath
+
+    public static func clampMaxSteps(_ value: Int) -> Int {
+        max(1, min(maxAllowedSteps, value))
+    }
 }
 
 public enum AgentRunState: String, Codable, Sendable {
@@ -53,6 +58,7 @@ public struct AgentHealth: Codable, Sendable {
     public let currentPrompt: String?
     public let stepCount: Int
     public let autoApprove: Bool?
+    public let maxSteps: Int?
 
     public init(
         hostname: String,
@@ -65,7 +71,8 @@ public struct AgentHealth: Codable, Sendable {
         displayHeight: Int,
         currentPrompt: String?,
         stepCount: Int,
-        autoApprove: Bool? = nil
+        autoApprove: Bool? = nil,
+        maxSteps: Int? = nil
     ) {
         self.hostname = hostname
         self.state = state
@@ -78,6 +85,7 @@ public struct AgentHealth: Codable, Sendable {
         self.currentPrompt = currentPrompt
         self.stepCount = stepCount
         self.autoApprove = autoApprove
+        self.maxSteps = maxSteps
     }
 }
 
@@ -210,10 +218,12 @@ public struct ScheduleToggleRequest: Codable, Sendable {
 public struct FollowUpRequest: Codable, Sendable {
     public let taskId: UUID?
     public let message: String
+    public let maxSteps: Int?
 
-    public init(taskId: UUID? = nil, message: String) {
+    public init(taskId: UUID? = nil, message: String, maxSteps: Int? = nil) {
         self.taskId = taskId
         self.message = message
+        self.maxSteps = maxSteps
     }
 }
 
@@ -273,11 +283,13 @@ public struct ConfigUpdateRequest: Codable, Sendable {
     public let apiKey: String?
     public let model: String?
     public let autoApprove: Bool?
+    public let maxSteps: Int?
 
-    public init(apiKey: String? = nil, model: String? = nil, autoApprove: Bool? = nil) {
+    public init(apiKey: String? = nil, model: String? = nil, autoApprove: Bool? = nil, maxSteps: Int? = nil) {
         self.apiKey = apiKey
         self.model = model
         self.autoApprove = autoApprove
+        self.maxSteps = maxSteps
     }
 }
 
@@ -297,19 +309,22 @@ public struct MacProfile: Codable, Identifiable, Sendable, Equatable {
     public var serverURL: String
     public var token: String
     public var model: String
+    public var maxSteps: Int?
 
     public init(
         id: UUID = UUID(),
         name: String,
         serverURL: String,
         token: String,
-        model: String = GhostMacDefaults.defaultModel
+        model: String = GhostMacDefaults.defaultModel,
+        maxSteps: Int? = nil
     ) {
         self.id = id
         self.name = name
         self.serverURL = serverURL
         self.token = token
         self.model = model
+        self.maxSteps = maxSteps
     }
 }
 

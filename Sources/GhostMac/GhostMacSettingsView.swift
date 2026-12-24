@@ -7,6 +7,7 @@ struct GhostMacSettingsView: View {
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var apiKeyDraft = ""
+    @State private var maxStepsDraft = ""
     @State private var showPairingQR = false
     @State private var settingsFeedback: String?
     @State private var isSaving = false
@@ -84,7 +85,7 @@ struct GhostMacSettingsView: View {
                         Text("Name")
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.85))
-                            .frame(width: 62, alignment: .trailing)
+                            .frame(width: 68, alignment: .trailing)
                         TextField("Work Mac / Home Mac", text: $client.profileName)
                             .textFieldStyle(.roundedBorder)
                             .accessibilityLabel("Mac display name")
@@ -93,7 +94,7 @@ struct GhostMacSettingsView: View {
                         Text("Server")
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.85))
-                            .frame(width: 62, alignment: .trailing)
+                            .frame(width: 68, alignment: .trailing)
                         TextField("http://your-mac.local:7821 or https://...", text: $client.serverURL)
                             .textFieldStyle(.roundedBorder)
                             .accessibilityLabel("Server URL")
@@ -102,7 +103,7 @@ struct GhostMacSettingsView: View {
                         Text("Token")
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.85))
-                            .frame(width: 62, alignment: .trailing)
+                            .frame(width: 68, alignment: .trailing)
                         SecureField("Shared bearer token", text: $client.token)
                             .textFieldStyle(.roundedBorder)
                             .accessibilityLabel("Shared bearer token")
@@ -111,16 +112,40 @@ struct GhostMacSettingsView: View {
                         Text("Model")
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.85))
-                            .frame(width: 62, alignment: .trailing)
+                            .frame(width: 68, alignment: .trailing)
                         TextField("gemini-4-neon", text: $client.model)
                             .textFieldStyle(.roundedBorder)
                             .accessibilityLabel("Gemini model name")
                     }
                     GridRow {
+                        Text("Max Steps")
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(width: 68, alignment: .trailing)
+                        HStack(spacing: 8) {
+                            TextField("\(GhostMacDefaults.defaultMaxSteps)", text: $maxStepsDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 84)
+                                .accessibilityLabel("Maximum steps per run")
+                                .onChange(of: maxStepsDraft) { _, newValue in
+                                    let digits = newValue.filter(\.isNumber)
+                                    if digits != newValue {
+                                        maxStepsDraft = digits
+                                    }
+                                    if let parsed = Int(digits) {
+                                        client.maxSteps = GhostMacDefaults.clampMaxSteps(parsed)
+                                    }
+                                }
+                            Text("1–\(GhostMacDefaults.maxAllowedSteps) per run (default \(GhostMacDefaults.defaultMaxSteps))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    GridRow {
                         Text("API Key")
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.85))
-                            .frame(width: 62, alignment: .trailing)
+                            .frame(width: 68, alignment: .trailing)
                         SecureField(
                             client.health?.hasApiKey == true ? "•••••••• (saved on Mac)" : "Paste Gemini API key",
                             text: $apiKeyDraft
@@ -217,9 +242,14 @@ struct GhostMacSettingsView: View {
                 Button(isSaving ? "Saving…" : "Save & Push") {
                     Task {
                         isSaving = true
+                        let parsedSteps = Int(maxStepsDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                            ?? GhostMacDefaults.defaultMaxSteps
+                        let clampedSteps = GhostMacDefaults.clampMaxSteps(parsedSteps)
+                        maxStepsDraft = String(clampedSteps)
                         let msg = await client.pushRemoteConfig(
                             apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft,
-                            model: client.model
+                            model: client.model,
+                            maxSteps: clampedSteps
                         )
                         isSaving = false
                         if msg.hasPrefix("Saved") {
@@ -242,5 +272,11 @@ struct GhostMacSettingsView: View {
         }
         .padding(18)
         .frame(width: 470)
+        .onAppear {
+            maxStepsDraft = String(client.maxSteps)
+        }
+        .onChange(of: client.activeProfileId) { _, _ in
+            maxStepsDraft = String(client.maxSteps)
+        }
     }
 }
