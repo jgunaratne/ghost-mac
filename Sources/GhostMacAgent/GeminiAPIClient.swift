@@ -20,6 +20,8 @@ enum GeminiAPIClient {
     """
 
     static func generateContent(model: String, apiKey: String, contents: [[String: Any]]) async throws -> [String: Any] {
+        // Google's id for Gemini 4 Helium has no version in it.
+        let model = model == "gemini-4-helium" ? "gemini-helium" : model
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(apiKey)") else {
             throw NSError(domain: "GhostMacAgent", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid Gemini endpoint URL"])
@@ -29,7 +31,7 @@ enum GeminiAPIClient {
             "temperature": 0.2,
             "maxOutputTokens": 4096
         ]
-        if model.hasPrefix("gemini-4") || model.hasPrefix("gemini-3") {
+        if model.hasPrefix("gemini-4") || model == "gemini-helium" || model.hasPrefix("gemini-3") {
             generationConfig["thinkingConfig"] = [
                 "thinkingLevel": "low"
             ]

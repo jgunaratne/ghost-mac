@@ -378,7 +378,7 @@ public enum H264PacketType: UInt8 {
 }
 
 public struct ManualInputRequest: Codable, Sendable {
-    public let action: String // "click", "double_click", "right_click", "type", "key", "scroll", "wake"
+    public let action: String // "click", "double_click", "triple_click", "right_click", "drag", "type", "key", "scroll", "wake"
     public let x: Double?
     public let y: Double?
     public let text: String?
@@ -386,6 +386,8 @@ public struct ManualInputRequest: Codable, Sendable {
     public let keys: [String]?
     public let deltaX: Int32?
     public let deltaY: Int32?
+    public let toX: Double? // where a "drag" ends
+    public let toY: Double?
 
     public init(
         action: String,
@@ -395,7 +397,9 @@ public struct ManualInputRequest: Codable, Sendable {
         pressEnter: Bool? = nil,
         keys: [String]? = nil,
         deltaX: Int32? = nil,
-        deltaY: Int32? = nil
+        deltaY: Int32? = nil,
+        toX: Double? = nil,
+        toY: Double? = nil
     ) {
         self.action = action
         self.x = x
@@ -405,6 +409,8 @@ public struct ManualInputRequest: Codable, Sendable {
         self.keys = keys
         self.deltaX = deltaX
         self.deltaY = deltaY
+        self.toX = toX
+        self.toY = toY
     }
 }
 

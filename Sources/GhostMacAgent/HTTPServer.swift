@@ -302,6 +302,18 @@ final class GhostMacHTTPServer: @unchecked Sendable {
                         }
                         try InputController.shared.clickAt(normX: x, normY: y, button: "left", clickCount: 2)
                         return SimpleResponse(ok: true, message: "Double-clicked (\(Int(x)), \(Int(y)))")
+                    case "triple_click":
+                        guard let x = payload.x, let y = payload.y else {
+                            return SimpleResponse(ok: false, message: "Missing x/y coordinates")
+                        }
+                        try InputController.shared.clickAt(normX: x, normY: y, button: "left", clickCount: 3)
+                        return SimpleResponse(ok: true, message: "Triple-clicked (\(Int(x)), \(Int(y)))")
+                    case "drag":
+                        guard let x = payload.x, let y = payload.y, let toX = payload.toX, let toY = payload.toY else {
+                            return SimpleResponse(ok: false, message: "Missing x/y/toX/toY coordinates")
+                        }
+                        try InputController.shared.dragAndDrop(fromX: x, fromY: y, toX: toX, toY: toY)
+                        return SimpleResponse(ok: true, message: "Dragged to (\(Int(toX)), \(Int(toY)))")
                     case "right_click":
                         guard let x = payload.x, let y = payload.y else {
                             return SimpleResponse(ok: false, message: "Missing x/y coordinates")
