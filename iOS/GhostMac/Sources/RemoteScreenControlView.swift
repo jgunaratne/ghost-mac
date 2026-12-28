@@ -261,12 +261,14 @@ struct FullscreenRemoteDisplayView: View {
     @State private var commandArmed = false
     @State private var controlArmed = false
     @State private var optionArmed = false
+    @State private var shiftArmed = false
 
     private var activeModifierNames: [String] {
         var mods: [String] = []
         if commandArmed { mods.append("command") }
         if controlArmed { mods.append("control") }
         if optionArmed { mods.append("option") }
+        if shiftArmed { mods.append("shift") }
         return mods
     }
 
@@ -314,6 +316,12 @@ struct FullscreenRemoteDisplayView: View {
 
                 Spacer()
 
+                if let msg = client.feedbackMessage, !msg.isEmpty {
+                    feedbackBanner(msg)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 8)
+                }
+
                 if isKeyboardActive {
                     keyboardAccessoryBar
                         .padding(.horizontal, 10)
@@ -333,6 +341,31 @@ struct FullscreenRemoteDisplayView: View {
         .onDisappear {
             isKeyboardActive = false
         }
+    }
+
+    private func feedbackBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+                .accessibilityHidden(true)
+            Text(message)
+                .foregroundStyle(.white)
+                .lineLimit(3)
+                .accessibilityLabel("Alert: \(message)")
+            Spacer(minLength: 4)
+            Button {
+                client.feedbackMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Dismiss alert message")
+        }
+        .font(.footnote.weight(.semibold))
+        .padding(.leading, 12)
+        .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var zoomControlPill: some View {
@@ -446,6 +479,9 @@ struct FullscreenRemoteDisplayView: View {
                         accessoryKey("⌥", active: optionArmed, accessibilityLabel: "Option modifier") {
                             optionArmed.toggle()
                         }
+                        accessoryKey("⇧", active: shiftArmed, accessibilityLabel: "Shift modifier") {
+                            shiftArmed.toggle()
+                        }
                         accessoryKey("Esc", accessibilityLabel: "Escape key") {
                             sendSpecialKey("escape")
                         }
@@ -527,6 +563,7 @@ struct FullscreenRemoteDisplayView: View {
         commandArmed = false
         controlArmed = false
         optionArmed = false
+        shiftArmed = false
     }
 
     private func sendSpecialKey(_ key: String) {
@@ -535,18 +572,34 @@ struct FullscreenRemoteDisplayView: View {
         client.enqueueInput(ManualInputRequest(action: "key", keys: keys))
     }
 
+    /// Shifted US-layout symbols mapped to the unshifted key names InputController expects.
+    private static let unshiftedKeys: [String: String] = [
+        "!": "1", "@": "2", "#": "3", "$": "4", "%": "5",
+        "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
+        "_": "-", "+": "=", "{": "[", "}": "]", "|": "\\",
+        ":": ";", "\"": "'", "<": ",", ">": ".", "?": "/",
+        "~": "`"
+    ]
+
     private func handleKeyboardInsert(_ text: String) {
         guard !text.isEmpty else { return }
 
-        let mods = activeModifierNames
+        var mods = activeModifierNames
         if !mods.isEmpty && text.count == 1 {
+            let shiftWasArmed = shiftArmed
             clearModifiers()
             let mappedKey: String
             switch text {
             case "\n": mappedKey = "return"
             case "\t": mappedKey = "tab"
             case " ": mappedKey = "space"
-            default: mappedKey = text.lowercased()
+            default:
+                let unshifted = Self.unshiftedKeys[text]
+                mappedKey = unshifted ?? text.lowercased()
+                // A capital or shifted symbol implies Shift, e.g. ⌘ then "Z" is ⌘⇧Z.
+                if !shiftWasArmed, unshifted != nil || mappedKey != text {
+                    mods.append("shift")
+                }
             }
             client.enqueueInput(ManualInputRequest(action: "key", keys: mods + [mappedKey]))
             return

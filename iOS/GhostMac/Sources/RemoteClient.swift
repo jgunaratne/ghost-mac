@@ -109,6 +109,11 @@ final class RemoteClient: ObservableObject {
         maxSteps = GhostMacDefaults.clampMaxSteps(target.maxSteps ?? GhostMacDefaults.defaultMaxSteps)
         persistProfiles()
 
+        // Drop keystrokes meant for the previous Mac.
+        inputQueue.removeAll()
+        inputDrainTask?.cancel()
+        inputDrainTask = nil
+
         isConnected = false
         health = nil
         status = nil
@@ -432,10 +437,12 @@ final class RemoteClient: ObservableObject {
         if inputDrainTask == nil {
             inputDrainTask = Task { [weak self] in
                 guard let self else { return }
-                while !self.inputQueue.isEmpty {
+                while !Task.isCancelled, !self.inputQueue.isEmpty {
                     let next = self.inputQueue.removeFirst()
                     await self.sendInput(next)
                 }
+                // A cancelled drain has already been replaced; don't clear its successor.
+                guard !Task.isCancelled else { return }
                 self.inputDrainTask = nil
             }
         }
@@ -451,6 +458,7 @@ final class RemoteClient: ObservableObject {
                 feedbackMessage = res.message
             }
         } catch {
+            guard !Task.isCancelled else { return }
             feedbackMessage = "Input failed: \(error.localizedDescription)"
         }
     }
