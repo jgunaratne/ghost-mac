@@ -46,6 +46,7 @@ final class InputController: @unchecked Sendable {
         guard hasAccessibilityPermission() else { throw InputError.accessibilityDenied }
         let pt = denormalize(x: normX, y: normY)
         if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+            move.flags = []
             move.post(tap: .cghidEventTap)
         }
     }
@@ -100,6 +101,7 @@ final class InputController: @unchecked Sendable {
         let mouseButton: CGMouseButton = isRight ? .right : .left
 
         if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: mouseButton) {
+            move.flags = []
             move.post(tap: .cghidEventTap)
             usleep(25_000)
         }
@@ -112,11 +114,13 @@ final class InputController: @unchecked Sendable {
         for i in 1...count {
             if let down = CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: pt, mouseButton: mouseButton) {
                 down.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+                down.flags = []
                 down.post(tap: .cghidEventTap)
             }
             usleep(25_000)
             if let up = CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: pt, mouseButton: mouseButton) {
                 up.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+                up.flags = []
                 up.post(tap: .cghidEventTap)
             }
             if i < count {
@@ -131,10 +135,12 @@ final class InputController: @unchecked Sendable {
         let end = denormalize(x: toX, y: toY)
 
         if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left) {
+            move.flags = []
             move.post(tap: .cghidEventTap)
             usleep(30_000)
         }
         if let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left) {
+            down.flags = []
             down.post(tap: .cghidEventTap)
             usleep(40_000)
         }
@@ -146,11 +152,13 @@ final class InputController: @unchecked Sendable {
                 y: start.y + (end.y - start.y) * t
             )
             if let drag = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: cur, mouseButton: .left) {
+                drag.flags = []
                 drag.post(tap: .cghidEventTap)
             }
             usleep(18_000)
         }
         if let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) {
+            up.flags = []
             up.post(tap: .cghidEventTap)
         }
     }
@@ -160,6 +168,7 @@ final class InputController: @unchecked Sendable {
         try moveMouse(normX: normX, normY: normY)
         usleep(20_000)
         if let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: deltaY, wheel2: deltaX, wheel3: 0) {
+            event.flags = []
             event.post(tap: .cghidEventTap)
         }
     }
@@ -174,6 +183,10 @@ final class InputController: @unchecked Sendable {
             var chars = Array(String(scalar).utf16)
             if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
                let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
+                // Events otherwise inherit the session's modifier state, so a lingering Command
+                // would turn typed text into shortcuts (Cmd+T, Cmd+W, ...).
+                down.flags = []
+                up.flags = []
                 down.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: &chars)
                 up.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: &chars)
                 down.post(tap: .cghidEventTap)
@@ -219,12 +232,32 @@ final class InputController: @unchecked Sendable {
 
         if let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
            let up = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {
+            // Press and release real modifier keys around the main key. Setting flags alone can
+            // leave the modifier latched in the session after the shortcut finishes.
+            let modifiers = Self.modifierKeys.filter { flags.contains($0.flag) }
+            var held: CGEventFlags = []
+            for modifier in modifiers {
+                held.insert(modifier.flag)
+                postModifier(modifier.keyCode, keyDown: true, flags: held)
+            }
             down.flags = flags
             up.flags = flags
             down.post(tap: .cghidEventTap)
             usleep(25_000)
             up.post(tap: .cghidEventTap)
+            for modifier in modifiers.reversed() {
+                usleep(8_000)
+                held.remove(modifier.flag)
+                postModifier(modifier.keyCode, keyDown: false, flags: held)
+            }
         }
+    }
+
+    private func postModifier(_ keyCode: CGKeyCode, keyDown: Bool, flags: CGEventFlags) {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: keyDown) else { return }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+        if keyDown { usleep(8_000) }
     }
 
     func openApp(_ name: String) throws -> String {
@@ -272,6 +305,10 @@ final class InputController: @unchecked Sendable {
         }
         return (proc.terminationStatus, text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
+
+    private static let modifierKeys: [(flag: CGEventFlags, keyCode: CGKeyCode)] = [
+        (.maskControl, 59), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55)
+    ]
 
     private static let keyCodeMap: [String: CGKeyCode] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
