@@ -376,7 +376,7 @@ struct FullscreenRemoteDisplayView: View {
                 } label: {
                     Image(systemName: "minus")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(zoomScale > ZoomableRemoteScreenView.minZoom ? .white : .white.opacity(0.4))
+                        .foregroundStyle(zoomScale > ZoomableRemoteScreenView.minZoom ? Color.primary : Color.primary.opacity(0.4))
                         .frame(width: 34, height: 36)
                 }
                 .disabled(zoomScale <= ZoomableRemoteScreenView.minZoom)
@@ -390,7 +390,6 @@ struct FullscreenRemoteDisplayView: View {
                 } label: {
                     Text(String(format: "%.1f×", zoomScale))
                         .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .frame(minHeight: 36)
                 }
@@ -401,14 +400,14 @@ struct FullscreenRemoteDisplayView: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(zoomScale < ZoomableRemoteScreenView.maxZoom ? .white : .white.opacity(0.4))
+                        .foregroundStyle(zoomScale < ZoomableRemoteScreenView.maxZoom ? Color.primary : Color.primary.opacity(0.4))
                         .frame(width: 34, height: 36)
                 }
                 .disabled(zoomScale >= ZoomableRemoteScreenView.maxZoom)
                 .accessibilityLabel("Zoom in")
             }
             .padding(.horizontal, 4)
-            .ghostGlassCapsule(interactive: true)
+            .ghostSolidControl(in: Capsule())
         }
     }
 
@@ -421,9 +420,8 @@ struct FullscreenRemoteDisplayView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.headline.weight(.semibold))
-                        .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .ghostGlassCircle(interactive: true)
+                        .ghostSolidControl(in: Circle())
                 }
                 .accessibilityLabel("Close full screen display")
 
@@ -432,9 +430,8 @@ struct FullscreenRemoteDisplayView: View {
                 } label: {
                     Image(systemName: isKeyboardActive ? "keyboard.chevron.compact.down" : "keyboard")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .ghostGlassCircle(interactive: true, tint: isKeyboardActive ? .accentColor : nil)
+                        .ghostSolidControl(in: Circle(), fill: isKeyboardActive ? GhostMacTheme.primaryAction : nil)
                 }
                 .accessibilityLabel(isKeyboardActive ? "Hide keyboard" : "Show keyboard to type on \(client.activeProfileName)")
 
@@ -444,9 +441,8 @@ struct FullscreenRemoteDisplayView: View {
                 } label: {
                     Image(systemName: "key.fill")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .ghostGlassCircle(interactive: true)
+                        .ghostSolidControl(in: Circle())
                 }
                 .accessibilityLabel("Quick Fill passwords and 2FA")
 
@@ -455,10 +451,9 @@ struct FullscreenRemoteDisplayView: View {
                 } label: {
                     Text(rightClickNext ? "R-Click ✓" : "R-Click")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 36)
-                        .ghostGlassCapsule(interactive: true, tint: rightClickNext ? .accentColor : nil)
+                        .ghostSolidControl(in: Capsule(), fill: rightClickNext ? GhostMacTheme.primaryAction : nil)
                 }
                 .accessibilityLabel(rightClickNext ? "Right click armed for next tap" : "Arm right click for next tap")
             }
@@ -520,10 +515,9 @@ struct FullscreenRemoteDisplayView: View {
                 isKeyboardActive = false
             }
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .frame(minHeight: 36)
-            .ghostGlassCapsule(interactive: true, tint: .accentColor)
+            .ghostSolidControl(in: Capsule(), fill: GhostMacTheme.primaryAction)
             .accessibilityLabel("Dismiss keyboard")
         }
         .padding(6)
@@ -541,10 +535,9 @@ struct FullscreenRemoteDisplayView: View {
                 .font(.footnote.weight(.semibold))
                 .lineLimit(1)
                 .fixedSize()
-                .foregroundStyle(.white)
                 .padding(.horizontal, 11)
                 .frame(minWidth: 36, minHeight: 36)
-                .ghostGlassCapsule(interactive: true, tint: active ? .accentColor : nil)
+                .ghostSolidControl(in: Capsule(), fill: active ? GhostMacTheme.primaryAction : nil)
         }
         .accessibilityLabel(accessibilityLabel)
     }

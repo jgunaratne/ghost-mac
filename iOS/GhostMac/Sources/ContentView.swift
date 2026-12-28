@@ -568,10 +568,9 @@ struct ContentView: View {
                                 Text(String(format: "%.1f×", inlineZoomScale))
                                     .font(.caption.monospacedDigit().weight(.semibold))
                             }
-                            .foregroundStyle(.white)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 30)
-                            .ghostGlassCapsule(interactive: true)
+                            .ghostSolidControl(in: Capsule())
                         }
                         .padding(10)
                         .accessibilityLabel("Reset zoom to 1x")
@@ -602,8 +601,7 @@ struct ContentView: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 36)
-                        .foregroundStyle(.white)
-                        .ghostGlassCapsule(interactive: true, tint: interactMode ? .accentColor : nil)
+                        .ghostSolidControl(in: Capsule(), fill: interactMode ? GhostMacTheme.primaryAction : nil)
                     }
                     .accessibilityLabel(interactMode ? "Direct screen control enabled" : "Enable direct screen control")
 
@@ -617,10 +615,9 @@ struct ContentView: View {
                                 Text("Stop")
                                     .font(.caption.weight(.bold))
                             }
-                            .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
-                            .ghostGlassCapsule(interactive: true, tint: .red)
+                            .ghostSolidControl(in: Capsule(), fill: GhostMacTheme.destructive)
                         }
                         .accessibilityLabel("Stop running task")
                     }
@@ -630,9 +627,8 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "key.fill")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .ghostGlassCircle(interactive: true)
+                            .ghostSolidControl(in: Circle())
                     }
                     .accessibilityLabel("Quick Fill passwords and 2FA")
 
@@ -641,9 +637,8 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .ghostGlassCircle(interactive: true)
+                            .ghostSolidControl(in: Circle())
                     }
                     .accessibilityLabel("Expand display to full screen")
                 }
@@ -712,7 +707,7 @@ struct ContentView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 GhostGlassGroup(spacing: 6) {
                     HStack(spacing: 6) {
-                        glassKeyButton(rightClickNext ? "Right-Click ✓" : "Right-Click", accessibilityLabel: "Right click on next tap", tint: rightClickNext ? .accentColor : nil) {
+                        glassKeyButton(rightClickNext ? "Right-Click ✓" : "Right-Click", accessibilityLabel: "Right click on next tap", tint: rightClickNext ? GhostMacTheme.primaryAction : nil) {
                             rightClickNext.toggle()
                         }
                         glassKeyButton("Esc", accessibilityLabel: "Press Escape key") {
@@ -746,8 +741,7 @@ struct ContentView: View {
                 .fixedSize()
                 .padding(.horizontal, 12)
                 .frame(minWidth: 40, minHeight: 36)
-                .foregroundStyle(tint != nil ? .white : .primary)
-                .ghostGlassCapsule(interactive: true, tint: tint)
+                .ghostSolidControl(in: Capsule(), fill: tint)
         }
         .accessibilityLabel(accessibilityLabel)
     }
@@ -762,9 +756,8 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: speech.isRecording ? "mic.fill" : "mic")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(speech.isRecording ? .white : .primary)
                         .frame(width: 44, height: 44)
-                        .ghostGlassCircle(interactive: true, tint: speech.isRecording ? .red : nil)
+                        .ghostSolidControl(in: Circle(), fill: speech.isRecording ? GhostMacTheme.destructive : nil)
                 }
                 .disabled(!client.isConnected)
                 .accessibilityLabel(speech.isRecording ? "Stop voice dictation" : "Start voice dictation")
@@ -802,9 +795,8 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "stop.fill")
                             .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .ghostGlassCircle(interactive: true, tint: .red)
+                            .ghostSolidControl(in: Circle(), fill: GhostMacTheme.destructive)
                     }
                     .accessibilityLabel("Stop running task")
                 } else {
@@ -813,9 +805,8 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.body.weight(.bold))
-                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .ghostGlassCircle(interactive: true, tint: (!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt) ? .gray : .accentColor)
+                            .ghostSolidControl(in: Circle(), fill: (!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt) ? nil : GhostMacTheme.primaryAction)
                     }
                     .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                     .accessibilityLabel("Send prompt")

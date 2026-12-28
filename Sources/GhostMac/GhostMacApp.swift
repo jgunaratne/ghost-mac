@@ -214,6 +214,9 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             popover.performClose(sender)
         } else {
             NSApp.activate(ignoringOtherApps: true)
+            // Follow the system appearance; otherwise the popover can inherit the menu bar's,
+            // which may be dark in Light Mode and leaves white icons on a light background.
+            popover.appearance = NSApp.effectiveAppearance
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             focusPopoverDisplay()
         }

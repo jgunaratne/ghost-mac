@@ -32,6 +32,8 @@ struct GhostMacPopoverView: View {
         }
         .padding(14)
         .frame(width: 480)
+        // Opaque backing so windows behind the popover can't wash out icons and text.
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .onAppear {
             if manageViewingLifecycle {
                 client.beginViewing()

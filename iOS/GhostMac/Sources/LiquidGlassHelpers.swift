@@ -1,6 +1,18 @@
+import GhostMacShared
 import SwiftUI
 
 extension View {
+    /// High-contrast control styling that stays legible over any content, including live video.
+    /// Without a fill: black on near-white in Light Mode, white on near-black in Dark Mode.
+    /// With a fill (use the solid GhostMacTheme fills): white on that color.
+    func ghostSolidControl<S: InsettableShape>(in shape: S, fill: Color? = nil) -> some View {
+        self
+            .foregroundStyle(fill == nil ? Color.primary : Color.white)
+            .background(fill ?? Color(.systemBackground).opacity(0.88), in: shape)
+            .overlay(shape.strokeBorder(fill == nil ? Color.primary.opacity(0.25) : Color.white.opacity(0.3), lineWidth: 1))
+            .contentShape(shape)
+    }
+
     @ViewBuilder
     func ghostGlassCapsule(interactive: Bool = true, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
