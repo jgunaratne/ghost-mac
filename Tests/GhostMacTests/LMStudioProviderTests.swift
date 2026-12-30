@@ -116,6 +116,7 @@ struct LMStudioProviderTests {
         #expect(GeminiAPIClient.intArg(turn.toolCalls[0].args["y"]) == 960)
         #expect(turn.toolCalls[0].parseError == nil)
         #expect(turn.rawAssistantMessage?["tool_calls"] != nil)
+        #expect(turn.rawAssistantMessage?["reasoning_content"] as? String == "I should click the Safari icon.")
     }
 
     @Test func parseChatCompletionStripsThinkTagsAndHandlesInlineToolCall() throws {

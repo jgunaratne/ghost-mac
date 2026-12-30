@@ -94,9 +94,10 @@ enum LMStudioAPIClient {
         }
 
         var thoughts: [String] = []
-        if let reasoning = (message["reasoning_content"] as? String) ?? (message["reasoning"] as? String),
-           let trimmed = reasoning.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
-            thoughts.append(trimmed)
+        let structuredReasoning = ((message["reasoning_content"] as? String) ?? (message["reasoning"] as? String))?
+            .trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        if let structuredReasoning {
+            thoughts.append(structuredReasoning)
         }
 
         let rawContent = extractTextContent(from: message["content"])
@@ -159,6 +160,11 @@ enum LMStudioAPIClient {
                 "role": "assistant",
                 "content": textChunks.joined(separator: "\n")
             ]
+            // Preserve structured reasoning for thinking models (e.g. Qwen 4, Gemma 4)
+            // so multi-turn tool calls keep the expected chat template and KV-cache prefix.
+            if let structuredReasoning {
+                msg["reasoning_content"] = structuredReasoning
+            }
             if !normalizedToolCalls.isEmpty {
                 msg["tool_calls"] = normalizedToolCalls
             }
@@ -209,7 +215,10 @@ enum LMStudioAPIClient {
         // OpenAI-compatible servers expect tool messages to contain plain text, so attach
         // the updated screenshot as a follow-up user message for vision models.
         if let jpeg {
-            out.append(makeUserMessage(text: "Updated screenshot after executing the tool call(s).", jpeg: jpeg))
+            out.append(makeUserMessage(
+                text: "Here is the fresh screenshot captured automatically after executing the tool call(s). Inspect it to continue, or reply with a concise final summary if the task is complete.",
+                jpeg: jpeg
+            ))
         }
         return out
     }

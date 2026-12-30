@@ -596,11 +596,22 @@ final class GeminiNeonAgent: ObservableObject {
         maxSteps: Int
     ) async {
         defer {
-            if self.state == .running || self.state == .stopping || self.state == .awaitingApproval {
-                self.setTaskState(.idle, taskId: taskId)
+            if Task.isCancelled {
+                // Whoever cancelled this run already updated the shared state, which may now
+                // belong to a newer run. Only tidy up this task's own inbox record.
+                if self.activeTaskId != taskId,
+                   let idx = self.tasks.firstIndex(where: { $0.id == taskId }),
+                   self.tasks[idx].state != .idle {
+                    self.tasks[idx].state = .idle
+                    self.saveTasks()
+                }
+            } else {
+                if self.state == .running || self.state == .stopping || self.state == .awaitingApproval {
+                    self.setTaskState(.idle, taskId: taskId)
+                }
+                self.pendingApproval = nil
+                self.activeTask = nil
             }
-            self.pendingApproval = nil
-            self.activeTask = nil
         }
 
         var history: [[String: Any]] = []
@@ -776,6 +787,8 @@ final class GeminiNeonAgent: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
+                // URLSession reports cancellation as URLError.cancelled, not CancellationError.
+                if Task.isCancelled { return }
                 appendLog(kind: .error, title: "Request failed", detail: error.localizedDescription)
                 setTaskState(.error, taskId: taskId)
                 return
