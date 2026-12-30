@@ -38,7 +38,9 @@ final class ScreenCaptureService: @unchecked Sendable {
         return (max(1, Int(bounds.width)), max(1, Int(bounds.height)))
     }
 
-    func captureJPEG(maxWidth: Int = 1280, quality: Double = 0.72) async throws -> Data {
+    /// Captures the main display. With `squareSide`, the frame is stretched to a square of that
+    /// many pixels, ignoring its aspect ratio.
+    func captureJPEG(maxWidth: Int = 1280, quality: Double = 0.72, squareSide: Int? = nil) async throws -> Data {
         guard hasPermission() else {
             throw ScreenCaptureError.permissionDenied
         }
@@ -67,7 +69,30 @@ final class ScreenCaptureService: @unchecked Sendable {
         config.scalesToFit = true
 
         let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        if let squareSide {
+            return try encodeJPEG(cgImage: Self.stretched(cgImage, toSquare: squareSide), quality: quality)
+        }
         return try encodeJPEG(cgImage: cgImage, quality: quality)
+    }
+
+    static func stretched(_ image: CGImage, toSquare side: Int) throws -> CGImage {
+        guard let ctx = CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            throw ScreenCaptureError.encodingFailed
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let result = ctx.makeImage() else {
+            throw ScreenCaptureError.encodingFailed
+        }
+        return result
     }
 
     private func encodeJPEG(cgImage: CGImage, quality: Double) throws -> Data {

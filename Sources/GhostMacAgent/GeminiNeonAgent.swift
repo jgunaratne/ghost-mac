@@ -643,7 +643,7 @@ final class GeminiNeonAgent: ObservableObject {
             ? "Follow-up from user: \(prompt)\n\nInspect the latest screenshot below and continue completing the user's request."
             : "User request: \(prompt)\n\nInspect the current macOS screen below and use the provided tools to complete the user's request. When done, reply with a concise summary."
 
-        let initialJPEG = try? await ScreenCaptureService.shared.captureJPEG(maxWidth: 1280, quality: 0.72)
+        let initialJPEG = try? await captureScreenshot(for: provider, quality: 0.72)
         if initialJPEG == nil {
             appendLog(kind: .info, title: "Screenshot unavailable", detail: "Screen Recording permission not granted; GUI vision unavailable until enabled.")
         }
@@ -778,7 +778,7 @@ final class GeminiNeonAgent: ObservableObject {
                 try? await Task.sleep(nanoseconds: hasGUIAction ? 600_000_000 : 250_000_000)
                 if Task.isCancelled { return }
 
-                let nextJPEG = try? await ScreenCaptureService.shared.captureJPEG(maxWidth: 1280, quality: 0.70)
+                let nextJPEG = try? await captureScreenshot(for: provider, quality: 0.70)
                 appendToolResults(toolResults, jpeg: nextJPEG, provider: provider, to: &history)
 
                 pruneScreenshots(in: &history, provider: provider, keepLast: screenshotKeepCount)
@@ -801,6 +801,17 @@ final class GeminiNeonAgent: ObservableObject {
         self.lastSummary = limitMsg
         taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
         setTaskState(.idle, taskId: taskId, summary: limitMsg)
+    }
+
+    private func captureScreenshot(for provider: ModelProvider, quality: Double) async throws -> Data {
+        switch provider {
+        case .gemini:
+            return try await ScreenCaptureService.shared.captureJPEG(maxWidth: 1280, quality: quality)
+        case .lmStudio:
+            // Local models such as Qwen 4 often answer in image pixels instead of the 0-1000 scale.
+            // In a 1000x1000 frame the two are the same, so clicks land either way.
+            return try await ScreenCaptureService.shared.captureJPEG(maxWidth: 1920, quality: quality, squareSide: 1000)
+        }
     }
 
     private func requestNextTurn(

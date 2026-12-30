@@ -24,6 +24,8 @@ Native macOS & iOS remote control and autonomous AI agent for your Macs, powered
 ```
 This compiles `GhostMac.app` (installed locally in `/Applications`) and `GhostMacAgent.app` (installed on `your-mac.local` via SSH), syncs a shared random bearer token to `~/.ghostmac-token` on both Macs, and bootstraps LaunchAgents.
 
+To update only the controller app on the Mac you are using, without touching the remote agent, run `./scripts/deploy.sh --local-only`.
+
 ### 2. Grant Permissions on the Controlled Mac
 On the Mac running `GhostMacAgent.app`, open **System Settings → Privacy & Security** and enable `/Applications/GhostMacAgent.app` in:
 1. **Screen & System Audio Recording** (for live video & Gemini vision)

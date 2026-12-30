@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import GhostMacShared
@@ -226,6 +227,17 @@ struct LMStudioProviderTests {
         ]
         let openAI = LMStudioAPIClient.parseOpenAIModels(openAIJSON)
         #expect(openAI?.map(\.id) == ["qwen4-35b-a3b"])
+    }
+
+    @Test func stretchedScreenshotIsSquare() throws {
+        let ctx = CGContext(
+            data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )
+        let image = try #require(ctx?.makeImage())
+        let square = try ScreenCaptureService.stretched(image, toSquare: 1000)
+        #expect(square.width == 1000)
+        #expect(square.height == 1000)
     }
 
     @Test func toolResultMessagesAndScreenshotPruning() {

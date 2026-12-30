@@ -2,6 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# --local-only: update GhostMac.app on this Mac and leave the remote agent alone.
+LOCAL_ONLY=0
+if [[ "${1:-}" == "--local-only" ]]; then
+    LOCAL_ONLY=1
+    shift
+fi
 REMOTE_HOST="${1:-studio.local}"
 BUILD_DIR="$ROOT_DIR/build"
 BIN_DIR="$ROOT_DIR/.build/release"
@@ -132,6 +138,13 @@ cat > "$HOME/Library/LaunchAgents/com.ghostmac.controller.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+if [[ "$LOCAL_ONLY" == 1 ]]; then
+    echo "==> Starting GhostMac.app locally via launchd..."
+    launchctl bootstrap "gui/$UID_LOCAL" "$HOME/Library/LaunchAgents/com.ghostmac.controller.plist"
+    echo "==> Done! Updated this Mac only."
+    exit 0
+fi
 
 echo "==> Deploying GhostMacAgent.app and token to ${REMOTE_HOST}..."
 scp -q "$TOKEN_FILE" "${REMOTE_HOST}:~/.ghostmac-token"
