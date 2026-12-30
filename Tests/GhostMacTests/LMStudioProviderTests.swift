@@ -229,6 +229,20 @@ struct LMStudioProviderTests {
         #expect(openAI?.map(\.id) == ["qwen4-35b-a3b"])
     }
 
+    @Test func coordinateAcceptsNumbersInRange() throws {
+        #expect(try GeminiAPIClient.coordinate(["x": 0], "x") == 0)
+        #expect(try GeminiAPIClient.coordinate(["x": 749.5], "x") == 749.5)
+        #expect(try GeminiAPIClient.coordinate(["x": "1000"], "x") == 1000)
+    }
+
+    @Test func coordinateRejectsUnreadableValues() {
+        let badValues: [Any] = [[325, 635], "center", "", "inf", "nan", -1, 1001, NSNull()]
+        for bad in badValues {
+            #expect(throws: (any Error).self) { try GeminiAPIClient.coordinate(["x": bad], "x") }
+        }
+        #expect(throws: (any Error).self) { try GeminiAPIClient.coordinate([:], "x") }
+    }
+
     @Test func stretchedScreenshotIsSquare() throws {
         let ctx = CGContext(
             data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 0,

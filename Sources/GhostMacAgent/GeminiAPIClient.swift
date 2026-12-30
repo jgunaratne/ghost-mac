@@ -121,6 +121,18 @@ enum GeminiAPIClient {
         return nil
     }
 
+    /// Reads a required 0-1000 screen coordinate. Throws rather than guessing, so a malformed
+    /// tool call is reported back to the model instead of clicking somewhere unintended.
+    static func coordinate(_ args: [String: Any], _ key: String) throws -> Double {
+        guard let value = doubleArg(args[key]), value.isFinite, (0...1000).contains(value) else {
+            let received = args[key].map { String("\($0)".prefix(60)) } ?? "nothing"
+            throw NSError(domain: "GhostMacAgent", code: -3, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid '\(key)': expected a single number from 0 to 1000, received \(received). No action was taken."
+            ])
+        }
+        return value
+    }
+
     static func intArg(_ value: Any?) -> Int? {
         if let i = value as? Int { return i }
         if let d = value as? Double { return Int(d.rounded()) }

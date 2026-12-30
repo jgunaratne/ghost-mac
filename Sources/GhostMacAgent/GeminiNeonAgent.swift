@@ -987,24 +987,24 @@ final class GeminiNeonAgent: ObservableObject {
             do {
                 switch name {
                 case "click_at":
-                    let x = GeminiAPIClient.doubleArg(args["x"]) ?? 500
-                    let y = GeminiAPIClient.doubleArg(args["y"]) ?? 500
+                    let x = try GeminiAPIClient.coordinate(args, "x")
+                    let y = try GeminiAPIClient.coordinate(args, "y")
                     let button = (args["button"] as? String) ?? "left"
                     let clicks = GeminiAPIClient.intArg(args["click_count"]) ?? 1
                     try InputController.shared.clickAt(normX: x, normY: y, button: button, clickCount: clicks)
                     return ["ok": true, "message": "Clicked \(button) (\(clicks)x) at (\(Int(x)), \(Int(y)))"]
 
                 case "move_mouse":
-                    let x = GeminiAPIClient.doubleArg(args["x"]) ?? 500
-                    let y = GeminiAPIClient.doubleArg(args["y"]) ?? 500
+                    let x = try GeminiAPIClient.coordinate(args, "x")
+                    let y = try GeminiAPIClient.coordinate(args, "y")
                     try InputController.shared.moveMouse(normX: x, normY: y)
                     return ["ok": true, "message": "Moved mouse to (\(Int(x)), \(Int(y)))"]
 
                 case "drag_and_drop":
-                    let fx = GeminiAPIClient.doubleArg(args["from_x"]) ?? 0
-                    let fy = GeminiAPIClient.doubleArg(args["from_y"]) ?? 0
-                    let tx = GeminiAPIClient.doubleArg(args["to_x"]) ?? 0
-                    let ty = GeminiAPIClient.doubleArg(args["to_y"]) ?? 0
+                    let fx = try GeminiAPIClient.coordinate(args, "from_x")
+                    let fy = try GeminiAPIClient.coordinate(args, "from_y")
+                    let tx = try GeminiAPIClient.coordinate(args, "to_x")
+                    let ty = try GeminiAPIClient.coordinate(args, "to_y")
                     try InputController.shared.dragAndDrop(fromX: fx, fromY: fy, toX: tx, toY: ty)
                     return ["ok": true, "message": "Dragged from (\(Int(fx)), \(Int(fy))) to (\(Int(tx)), \(Int(ty)))"]
 
@@ -1020,10 +1020,10 @@ final class GeminiNeonAgent: ObservableObject {
                     return ["ok": true, "message": "Pressed \(keys.joined(separator: "+"))"]
 
                 case "scroll":
-                    let x = GeminiAPIClient.doubleArg(args["x"]) ?? 500
-                    let y = GeminiAPIClient.doubleArg(args["y"]) ?? 500
-                    let dx = Int32(GeminiAPIClient.intArg(args["delta_x"]) ?? 0)
-                    let dy = Int32(GeminiAPIClient.intArg(args["delta_y"]) ?? -3)
+                    let x = try GeminiAPIClient.coordinate(args, "x")
+                    let y = try GeminiAPIClient.coordinate(args, "y")
+                    let dx = Int32(clamping: GeminiAPIClient.intArg(args["delta_x"]) ?? 0)
+                    let dy = Int32(clamping: GeminiAPIClient.intArg(args["delta_y"]) ?? -3)
                     try InputController.shared.scroll(normX: x, normY: y, deltaX: dx, deltaY: dy)
                     return ["ok": true, "message": "Scrolled (\(dx), \(dy)) at (\(Int(x)), \(Int(y)))"]
 
