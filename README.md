@@ -49,6 +49,9 @@ Select your Apple Developer Team in Xcode and run on your iPhone/iPad. You can a
 ## Remote Access
 Expose `http://127.0.0.1:7821` on your host Mac over HTTPS/WSS (e.g., via Cloudflare Tunnel `cloudflared`), then set **Server** in GhostMac Settings to `https://your-subdomain.example.com`. All HTTP and WebSocket traffic remains protected by TLS and your bearer token.
 
+### Use another Mac's local model
+A Mac without enough memory can use a model running on another Mac that has `GhostMacAgent`. Choose **LM Studio** and set the URL to `https://your-subdomain.example.com/llm/v1`, with the other Mac's GhostMac token as the API key. The other agent starts LM Studio and loads the model as needed, and LM Studio stays private to that Mac. Screenshots are sent to the other Mac.
+
 ## Agent Memory, Custom Skills & Blind Secrets Vault
 On each controlled Mac, `GhostMacAgent` automatically loads three local files under `~/.ghostmac/`:
 

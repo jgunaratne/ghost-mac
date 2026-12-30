@@ -94,7 +94,7 @@ final class GhostMacHTTPServer: @unchecked Sendable {
                     return
                 }
 
-                if isComplete || error != nil || buffer.count > 2_000_000 {
+                if isComplete || error != nil || buffer.count > 8_000_000 {
                     connection.cancel()
                     return
                 }
@@ -179,6 +179,16 @@ final class GhostMacHTTPServer: @unchecked Sendable {
             let isConfiguredServer = GhostMacURL.normalizeOpenAIBase(targetURL) == GhostMacURL.normalizeOpenAIBase(configuredURL)
             let response = await LMStudioLauncher.shared.listModels(baseURL: targetURL, apiKey: isConfiguredServer ? apiKey : "")
             return jsonResponse(status: 200, body: response)
+
+        // Lets another of the user's Macs use this Mac's local model: its agent is pointed at
+        // https://this-mac/llm/v1 with this agent's token as the key. LM Studio itself stays private.
+        case ("GET", "/llm/v1/models"):
+            let result = await LMStudioRelay.models()
+            return rawResponse(status: result.status, contentType: "application/json", data: result.body)
+
+        case ("POST", "/llm/v1/chat/completions"):
+            let result = await LMStudioRelay.chatCompletion(body: req.body)
+            return rawResponse(status: result.status, contentType: "application/json", data: result.body)
 
         case ("GET", "/memory"):
             let mem = AgentBrainStore.shared.readMemory()
@@ -390,6 +400,7 @@ final class GhostMacHTTPServer: @unchecked Sendable {
         case 400: reason = "Bad Request"
         case 401: reason = "Unauthorized"
         case 404: reason = "Not Found"
+        case 502: reason = "Bad Gateway"
         case 503: reason = "Service Unavailable"
         default: reason = "Error"
         }

@@ -233,6 +233,8 @@ struct LMStudioProviderTests {
         #expect(LMStudioLauncher.isThisMac("http://127.0.0.1:1234/v1"))
         #expect(LMStudioLauncher.isThisMac("localhost:1234"))
         #expect(!LMStudioLauncher.isThisMac("http://studio.local:1234/v1"))
+        #expect(!LMStudioLauncher.isThisMac("https://studio.example.com/llm/v1"))
+        #expect(GhostMacURL.normalizeOpenAIBase("https://studio.example.com/llm/v1/") == "https://studio.example.com/llm/v1")
         #expect(!LMStudioLauncher.isThisMac("http://127.0.0.1.example.com/v1"))
     }
 
