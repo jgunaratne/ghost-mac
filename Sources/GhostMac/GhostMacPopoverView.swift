@@ -194,7 +194,7 @@ struct GhostMacPopoverView: View {
     private var statusColor: Color {
         guard client.isConnected else { return GhostMacTheme.destructiveForeground }
         if client.needsAttention { return GhostMacTheme.warningForeground }
-        if let h = client.health, (!h.hasApiKey || !h.screenRecordingGranted || !h.accessibilityGranted) {
+        if let h = client.health, (h.needsApiKey || !h.screenRecordingGranted || !h.accessibilityGranted) {
             return GhostMacTheme.warningForeground
         }
         return isRunning ? GhostMacTheme.primaryForeground : GhostMacTheme.successForeground
@@ -232,7 +232,7 @@ struct GhostMacPopoverView: View {
             }
 
             if let h = client.health {
-                if !h.hasApiKey {
+                if h.needsApiKey {
                     HStack(spacing: 8) {
                         Image(systemName: "key.fill")
                             .foregroundStyle(.orange)
@@ -320,6 +320,9 @@ struct GhostMacPopoverView: View {
                 Text(client.model)
                     .font(.footnote.monospaced())
                     .foregroundStyle(.primary.opacity(0.8))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("\(client.provider.displayName): \(client.model)")
 
                 Button {
                     NSApplication.shared.terminate(nil)
@@ -473,7 +476,9 @@ struct GhostMacPopoverView: View {
                 .accessibilityHidden(true)
 
             TextField(
-                client.status?.activeTaskId != nil ? "Follow up with Gemini Neon…" : "Ask Gemini Neon to do something…",
+                client.status?.activeTaskId != nil
+                    ? "Follow up with \(client.provider == .gemini ? "Gemini Neon" : client.model)…"
+                    : "Ask \(client.provider == .gemini ? "Gemini Neon" : client.model) to do something…",
                 text: $promptText,
                 axis: .vertical
             )

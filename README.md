@@ -1,6 +1,6 @@
 # GhostMac
 
-Native macOS & iOS remote control and autonomous AI agent for your Macs, powered by **Gemini 4 Neon** (`gemini-4-neon`) and hardware-accelerated H.264 streaming.
+Native macOS & iOS remote control and autonomous AI agent for your Macs, powered by **Gemini** (`gemini-4-neon`) or local open-source models via **LM Studio** (such as `qwen4-35b-a3b`), with hardware-accelerated H.264 streaming.
 
 ## Architecture
 
@@ -29,8 +29,11 @@ On the Mac running `GhostMacAgent.app`, open **System Settings → Privacy & Sec
 1. **Screen & System Audio Recording** (for live video & Gemini vision)
 2. **Device Control and Data Access** *(called **Accessibility** on older macOS)* (for mouse & keyboard control)
 
-### 3. Configure Gemini API Key
-Open **GhostMac** in your menu bar → **Settings** → enter your Google AI Studio Gemini API key → **Save & Push**.
+### 3. Choose Your AI Model Provider
+Open **GhostMac** in your menu bar → **Settings** (or the `GhostMacAgent` menu bar / iOS Settings) and choose a **Provider**:
+
+- **Gemini:** Enter your model (default `gemini-4-neon`) and Google AI Studio Gemini API key, then click **Save & Push**.
+- **LM Studio (open-source / local):** Start the LM Studio local server on the controlled Mac (e.g. `lms server start`), select **LM Studio**, confirm the base URL (default `http://127.0.0.1:1234/v1`, also works with other OpenAI-compatible servers), and pick or enter a vision + tool-use model such as `qwen4-35b-a3b` or `gemma-4-26b-a4b-it-qat`. No API key is required for a local server. Click **Save & Push**.
 
 ### 4. Build the iOS Companion App
 ```zsh

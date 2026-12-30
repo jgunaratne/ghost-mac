@@ -6,15 +6,30 @@ struct AgentConfigFile: Codable {
     var model: String
     var autoApprove: Bool?
     var maxSteps: Int?
+    var provider: ModelProvider?
+    var lmStudioBaseURL: String?
+    var lmStudioApiKey: String?
+    var geminiModel: String?
+    var lmStudioModel: String?
 }
 
 @MainActor
 final class GeminiNeonAgent: ObservableObject {
     static let shared = GeminiNeonAgent()
 
+    private struct StoredHistory {
+        let provider: ModelProvider
+        let entries: [[String: Any]]
+    }
+
     @Published var state: AgentRunState = .idle
+    @Published var provider: ModelProvider = GhostMacDefaults.defaultProvider
     @Published var model: String = GhostMacDefaults.defaultModel
+    @Published var geminiModel: String = GhostMacDefaults.defaultModel
+    @Published var lmStudioModel: String = GhostMacDefaults.defaultLMStudioModel
     @Published var apiKey: String = ""
+    @Published var lmStudioBaseURL: String = GhostMacDefaults.defaultLMStudioBaseURL
+    @Published var lmStudioApiKey: String = ""
     @Published var autoApprove: Bool = false
     @Published var currentPrompt: String? = nil
     @Published var stepCount: Int = 0
@@ -31,7 +46,7 @@ final class GeminiNeonAgent: ObservableObject {
 
     private var activeTask: Task<Void, Never>?
     private var approvalContinuation: CheckedContinuation<(approved: Bool, note: String?), Never>?
-    private var taskHistories: [UUID: [[String: Any]]] = [:]
+    private var taskHistories: [UUID: StoredHistory] = [:]
     private var scheduleTimer: Timer?
 
     private let configFilePath: String
@@ -72,13 +87,62 @@ final class GeminiNeonAgent: ObservableObject {
         return (ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    var hasLMStudioApiKey: Bool {
+        !effectiveLMStudioApiKey.isEmpty
+    }
+
+    var effectiveLMStudioApiKey: String {
+        let trimmed = lmStudioApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return (ProcessInfo.processInfo.environment["LMSTUDIO_API_KEY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isProviderConfigured: Bool {
+        switch provider {
+        case .gemini:
+            return hasApiKey
+        case .lmStudio:
+            return !lmStudioBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    func rememberedModel(for targetProvider: ModelProvider) -> String {
+        switch targetProvider {
+        case .gemini: return geminiModel
+        case .lmStudio: return lmStudioModel
+        }
+    }
+
+    private func recordModel(_ value: String, for targetProvider: ModelProvider) {
+        switch targetProvider {
+        case .gemini: geminiModel = value
+        case .lmStudio: lmStudioModel = value
+        }
+    }
+
     func loadConfig() {
         if let data = try? Data(contentsOf: URL(fileURLWithPath: configFilePath)),
            let cfg = try? JSONDecoder().decode(AgentConfigFile.self, from: data) {
             self.apiKey = cfg.apiKey
-            if !cfg.model.isEmpty {
-                self.model = cfg.model
+            self.provider = cfg.provider ?? .gemini
+            if let gm = cfg.geminiModel?.trimmingCharacters(in: .whitespacesAndNewlines), !gm.isEmpty {
+                self.geminiModel = gm
             }
+            if let lm = cfg.lmStudioModel?.trimmingCharacters(in: .whitespacesAndNewlines), !lm.isEmpty {
+                self.lmStudioModel = lm
+            }
+            let savedModel = cfg.model.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !savedModel.isEmpty {
+                self.model = savedModel
+                recordModel(savedModel, for: self.provider)
+            } else {
+                self.model = rememberedModel(for: self.provider)
+            }
+            if let base = cfg.lmStudioBaseURL, !base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.lmStudioBaseURL = GhostMacURL.normalizeOpenAIBase(base)
+            }
+            self.lmStudioApiKey = cfg.lmStudioApiKey ?? ""
             self.autoApprove = cfg.autoApprove ?? false
             if let ms = cfg.maxSteps {
                 self.configuredMaxSteps = GhostMacDefaults.clampMaxSteps(ms)
@@ -87,12 +151,33 @@ final class GeminiNeonAgent: ObservableObject {
         }
     }
 
-    func saveConfig(apiKey: String? = nil, model: String? = nil, autoApprove: Bool? = nil, maxSteps: Int? = nil) {
+    func saveConfig(
+        apiKey: String? = nil,
+        model: String? = nil,
+        autoApprove: Bool? = nil,
+        maxSteps: Int? = nil,
+        provider: ModelProvider? = nil,
+        lmStudioBaseURL: String? = nil,
+        lmStudioApiKey: String? = nil
+    ) {
         if let key = apiKey {
             self.apiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let m = model, !m.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            self.model = m.trimmingCharacters(in: .whitespacesAndNewlines)
+        let providerChanged = provider != nil && provider != self.provider
+        if let p = provider {
+            self.provider = p
+        }
+        if let m = model?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
+            self.model = m
+            recordModel(m, for: self.provider)
+        } else if providerChanged {
+            self.model = rememberedModel(for: self.provider)
+        }
+        if let base = lmStudioBaseURL {
+            self.lmStudioBaseURL = GhostMacURL.normalizeOpenAIBase(base)
+        }
+        if let lmKey = lmStudioApiKey {
+            self.lmStudioApiKey = lmKey.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if let auto = autoApprove {
             self.autoApprove = auto
@@ -107,7 +192,12 @@ final class GeminiNeonAgent: ObservableObject {
             apiKey: self.apiKey,
             model: self.model,
             autoApprove: self.autoApprove,
-            maxSteps: self.configuredMaxSteps
+            maxSteps: self.configuredMaxSteps,
+            provider: self.provider,
+            lmStudioBaseURL: self.lmStudioBaseURL,
+            lmStudioApiKey: self.lmStudioApiKey.isEmpty ? nil : self.lmStudioApiKey,
+            geminiModel: self.geminiModel,
+            lmStudioModel: self.lmStudioModel
         )
         if let data = try? JSONEncoder().encode(cfg) {
             try? data.write(to: URL(fileURLWithPath: configFilePath), options: .atomic)
@@ -116,7 +206,7 @@ final class GeminiNeonAgent: ObservableObject {
         appendLog(
             kind: .info,
             title: "Configuration updated",
-            detail: "Model: \(self.model) • Max Steps: \(self.configuredMaxSteps) • Auto-Approve: \(self.autoApprove ? "On" : "Off")"
+            detail: "Provider: \(self.provider.displayName) • Model: \(self.model) • Max Steps: \(self.configuredMaxSteps) • Auto-Approve: \(self.autoApprove ? "On" : "Off")"
         )
     }
 
@@ -199,7 +289,7 @@ final class GeminiNeonAgent: ObservableObject {
     }
 
     private func checkDueSchedules() {
-        guard state == .idle, hasApiKey else { return }
+        guard state == .idle, isProviderConfigured else { return }
         let now = Date()
         for idx in schedules.indices {
             guard schedules[idx].enabled else { continue }
@@ -231,7 +321,10 @@ final class GeminiNeonAgent: ObservableObject {
             currentPrompt: currentPrompt,
             stepCount: stepCount,
             autoApprove: autoApprove,
-            maxSteps: configuredMaxSteps
+            maxSteps: configuredMaxSteps,
+            provider: provider,
+            lmStudioBaseURL: lmStudioBaseURL,
+            hasLMStudioApiKey: hasLMStudioApiKey
         )
     }
 
@@ -247,7 +340,8 @@ final class GeminiNeonAgent: ObservableObject {
             activeTaskId: activeTaskId,
             pendingApproval: pendingApproval,
             tasks: Array(tasks.prefix(20)),
-            schedules: schedules
+            schedules: schedules,
+            provider: provider
         )
     }
 
@@ -344,22 +438,36 @@ final class GeminiNeonAgent: ObservableObject {
         }
     }
 
-    func startPrompt(_ prompt: String, modelOverride: String? = nil, maxStepsOverride: Int? = nil) -> SimpleResponse {
+    func startPrompt(
+        _ prompt: String,
+        modelOverride: String? = nil,
+        maxStepsOverride: Int? = nil,
+        providerOverride: ModelProvider? = nil
+    ) -> SimpleResponse {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrompt.isEmpty else {
             return SimpleResponse(ok: false, message: "Prompt cannot be empty.")
         }
+        let runProvider = providerOverride ?? self.provider
         let key = effectiveApiKey
-        guard !key.isEmpty else {
-            appendLog(kind: .error, title: "Missing Gemini API key", detail: "Set your Gemini API key in Settings.")
+        if runProvider == .gemini && key.isEmpty {
+            appendLog(kind: .error, title: "Missing Gemini API key", detail: "Set your Gemini API key in Settings, or switch the provider to LM Studio.")
             return SimpleResponse(ok: false, message: "Gemini API key is not configured on this Mac.")
         }
+        let runLMStudioURL = GhostMacURL.normalizeOpenAIBase(self.lmStudioBaseURL)
+        let runLMStudioKey = effectiveLMStudioApiKey
 
         cancelActiveTaskSilently()
 
-        let runModel = (modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? modelOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : self.model
+        let overrideModel = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let runModel: String
+        if !overrideModel.isEmpty {
+            runModel = overrideModel
+        } else if runProvider == self.provider && !self.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            runModel = self.model
+        } else {
+            runModel = rememberedModel(for: runProvider)
+        }
         let stepsLimit = GhostMacDefaults.clampMaxSteps(maxStepsOverride ?? configuredMaxSteps)
 
         let taskRecord = GhostMacTaskRecord(
@@ -374,7 +482,9 @@ final class GeminiNeonAgent: ObservableObject {
         }
         saveTasks()
 
+        self.provider = runProvider
         self.model = runModel
+        recordModel(runModel, for: runProvider)
         self.activeTaskId = taskRecord.id
         self.currentPrompt = trimmedPrompt
         self.stepCount = 0
@@ -383,12 +493,22 @@ final class GeminiNeonAgent: ObservableObject {
         self.logs = []
         self.state = .running
 
-        appendLog(kind: .info, title: "Starting \(runModel)", detail: trimmedPrompt)
+        appendLog(kind: .info, title: "Starting \(runModel) (\(runProvider.displayName))", detail: trimmedPrompt)
 
         let tid = taskRecord.id
         activeTask = Task { [weak self] in
             guard let self else { return }
-            await self.runLoop(taskId: tid, prompt: trimmedPrompt, isFollowUp: false, model: runModel, apiKey: key, maxSteps: stepsLimit)
+            await self.runLoop(
+                taskId: tid,
+                prompt: trimmedPrompt,
+                isFollowUp: false,
+                provider: runProvider,
+                model: runModel,
+                apiKey: key,
+                lmStudioBaseURL: runLMStudioURL,
+                lmStudioApiKey: runLMStudioKey,
+                maxSteps: stepsLimit
+            )
         }
 
         return SimpleResponse(ok: true, message: "Started task on \(runModel)")
@@ -403,10 +523,13 @@ final class GeminiNeonAgent: ObservableObject {
         guard let tid = targetId, let idx = tasks.firstIndex(where: { $0.id == tid }) else {
             return startPrompt(trimmed, maxStepsOverride: maxStepsOverride)
         }
+        let runProvider = self.provider
         let key = effectiveApiKey
-        guard !key.isEmpty else {
+        if runProvider == .gemini && key.isEmpty {
             return SimpleResponse(ok: false, message: "Gemini API key is not configured on this Mac.")
         }
+        let runLMStudioURL = GhostMacURL.normalizeOpenAIBase(self.lmStudioBaseURL)
+        let runLMStudioKey = effectiveLMStudioApiKey
 
         cancelActiveTaskSilently()
 
@@ -417,6 +540,7 @@ final class GeminiNeonAgent: ObservableObject {
         var record = tasks.remove(at: idx)
         record.messages.append(TaskMessage(role: "user", text: trimmed))
         record.state = .running
+        record.model = runModel
         record.updatedAt = Date()
         tasks.insert(record, at: 0)
         saveTasks()
@@ -432,7 +556,17 @@ final class GeminiNeonAgent: ObservableObject {
 
         activeTask = Task { [weak self] in
             guard let self else { return }
-            await self.runLoop(taskId: tid, prompt: trimmed, isFollowUp: true, model: runModel, apiKey: key, maxSteps: stepsLimit)
+            await self.runLoop(
+                taskId: tid,
+                prompt: trimmed,
+                isFollowUp: true,
+                provider: runProvider,
+                model: runModel,
+                apiKey: key,
+                lmStudioBaseURL: runLMStudioURL,
+                lmStudioApiKey: runLMStudioKey,
+                maxSteps: stepsLimit
+            )
         }
 
         return SimpleResponse(ok: true, message: "Continuing task on \(runModel)")
@@ -448,9 +582,19 @@ final class GeminiNeonAgent: ObservableObject {
         activeTask = nil
     }
 
-    // MARK: - Gemini Neon Agent Loop
+    // MARK: - Agent Loop
 
-    private func runLoop(taskId: UUID, prompt: String, isFollowUp: Bool, model: String, apiKey: String, maxSteps: Int) async {
+    private func runLoop(
+        taskId: UUID,
+        prompt: String,
+        isFollowUp: Bool,
+        provider: ModelProvider,
+        model: String,
+        apiKey: String,
+        lmStudioBaseURL: String,
+        lmStudioApiKey: String,
+        maxSteps: Int
+    ) async {
         defer {
             if self.state == .running || self.state == .stopping || self.state == .awaitingApproval {
                 self.setTaskState(.idle, taskId: taskId)
@@ -459,16 +603,28 @@ final class GeminiNeonAgent: ObservableObject {
             self.activeTask = nil
         }
 
-        var contents: [[String: Any]] = isFollowUp ? (taskHistories[taskId] ?? []) : []
+        var history: [[String: Any]] = []
+        if isFollowUp, let stored = taskHistories[taskId], stored.provider == provider {
+            history = stored.entries
+        }
 
-        // If continuing a task whose in-memory history was cleared (e.g. after restart), seed from saved messages
-        if isFollowUp && contents.isEmpty, let rec = tasks.first(where: { $0.id == taskId }) {
+        // If continuing a task whose in-memory history was cleared (e.g. after restart or provider switch),
+        // seed from saved text messages in the active provider's format.
+        if isFollowUp && history.isEmpty, let rec = tasks.first(where: { $0.id == taskId }) {
             let priorMessages = rec.messages.dropLast()
             for msg in priorMessages {
-                contents.append([
-                    "role": msg.role == "user" ? "user" : "model",
-                    "parts": [["text": msg.text]]
-                ])
+                switch provider {
+                case .gemini:
+                    history.append([
+                        "role": msg.role == "user" ? "user" : "model",
+                        "parts": [["text": msg.text]]
+                    ])
+                case .lmStudio:
+                    history.append([
+                        "role": msg.role == "user" ? "user" : "assistant",
+                        "content": msg.text
+                    ])
+                }
             }
         }
 
@@ -476,96 +632,71 @@ final class GeminiNeonAgent: ObservableObject {
             ? "Follow-up from user: \(prompt)\n\nInspect the latest screenshot below and continue completing the user's request."
             : "User request: \(prompt)\n\nInspect the current macOS screen below and use the provided tools to complete the user's request. When done, reply with a concise summary."
 
-        var userParts: [[String: Any]] = [["text": promptText]]
-
-        if let jpeg = try? await ScreenCaptureService.shared.captureJPEG(maxWidth: 1280, quality: 0.72) {
-            userParts.append([
-                "inlineData": [
-                    "mimeType": "image/jpeg",
-                    "data": jpeg.base64EncodedString()
-                ]
-            ])
-        } else {
+        let initialJPEG = try? await ScreenCaptureService.shared.captureJPEG(maxWidth: 1280, quality: 0.72)
+        if initialJPEG == nil {
             appendLog(kind: .info, title: "Screenshot unavailable", detail: "Screen Recording permission not granted; GUI vision unavailable until enabled.")
         }
-
-        contents.append([
-            "role": "user",
-            "parts": userParts
-        ])
+        appendUserTurn(text: promptText, jpeg: initialJPEG, provider: provider, to: &history)
 
         var autoContinueCount = 0
+        let screenshotKeepCount = provider == .lmStudio ? 2 : 3
 
         for step in 1...maxSteps {
             if Task.isCancelled { return }
             self.stepCount = step
 
             do {
-                let responseJSON = try await GeminiAPIClient.generateContent(model: model, apiKey: apiKey, contents: contents)
+                let turn = try await requestNextTurn(
+                    provider: provider,
+                    model: model,
+                    apiKey: apiKey,
+                    lmStudioBaseURL: lmStudioBaseURL,
+                    lmStudioApiKey: lmStudioApiKey,
+                    history: history
+                )
                 if Task.isCancelled { return }
 
-                guard let candidates = responseJSON["candidates"] as? [[String: Any]],
-                      let firstCandidate = candidates.first else {
-                    let blockReason = (responseJSON["promptFeedback"] as? [String: Any])?["blockReason"] as? String
-                    let errMsg = GeminiAPIClient.extractErrorMessage(from: responseJSON)
-                        ?? blockReason.map { "Blocked by model: \($0)" }
-                        ?? "No candidates returned from \(model)."
-                    appendLog(kind: .error, title: "Model error", detail: errMsg)
-                    setTaskState(.error, taskId: taskId)
-                    return
+                for thought in turn.thoughts {
+                    appendLog(kind: .thought, title: "Thinking", detail: String(thought.prefix(240)))
                 }
 
-                let finishReason = (firstCandidate["finishReason"] as? String) ?? "UNKNOWN"
-                guard let modelContent = firstCandidate["content"] as? [String: Any],
-                      let parts = modelContent["parts"] as? [[String: Any]],
-                      !parts.isEmpty else {
-                    appendLog(kind: .info, title: "Retrying step \(step)", detail: "Empty parts (finishReason=\(finishReason))")
-                    contents.append([
-                        "role": "user",
-                        "parts": [["text": "Your previous response contained no output (finishReason: \(finishReason)). Please either invoke one of the available tools with valid arguments or reply with a concise final summary."]]
-                    ])
+                guard let assistantMessage = turn.rawAssistantMessage,
+                      (!turn.textChunks.isEmpty || !turn.toolCalls.isEmpty) else {
+                    appendLog(kind: .info, title: "Retrying step \(step)", detail: "Empty output (finishReason=\(turn.finishReason))")
+                    appendUserTurn(
+                        text: "Your previous response contained no tool call or final answer (finishReason: \(turn.finishReason)). Keep reasoning brief and either invoke one of the available tools with valid arguments or reply with a concise final summary.",
+                        jpeg: nil,
+                        provider: provider,
+                        to: &history
+                    )
                     continue
                 }
 
-                // Append raw model content verbatim to preserve thoughtSignature and tool calls
-                contents.append(modelContent)
+                // Append assistant message (verbatim for Gemini to preserve thoughtSignature and tool calls).
+                history.append(assistantMessage)
 
-                var functionCalls: [(name: String, args: [String: Any])] = []
-                var textChunks: [String] = []
-
-                for part in parts {
-                    if let text = part["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        let isThought = (part["thought"] as? Bool) == true
-                        if isThought {
-                            appendLog(kind: .thought, title: "Thinking", detail: String(text.prefix(240)))
-                        } else {
-                            textChunks.append(text)
-                        }
-                    }
-                    if let fc = part["functionCall"] as? [String: Any],
-                       let name = fc["name"] as? String {
-                        let args = fc["args"] as? [String: Any] ?? [:]
-                        functionCalls.append((name: name, args: args))
-                    }
-                }
+                let functionCalls = turn.toolCalls
+                let textChunks = turn.textChunks
 
                 if functionCalls.isEmpty {
                     let summary = textChunks.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                     if autoContinueCount < 3 && Self.looksLikeIncompleteUpdate(summary) {
                         autoContinueCount += 1
                         appendLog(kind: .info, title: "Auto-continuing", detail: "Model paused mid-task; nudging to keep going.")
-                        contents.append([
-                            "role": "user",
-                            "parts": [["text": "Keep going autonomously—do not pause to ask or narrate. Call the next tool to finish the goal, call wait(2) if a page is still loading, or call request_approval if you genuinely need the user to sign in, enter 2FA, or approve a risky action."]]
-                        ])
+                        appendUserTurn(
+                            text: "Keep going autonomously—do not pause to ask or narrate. Call the next tool to finish the goal, call wait(2) if a page is still loading, or call request_approval if you genuinely need the user to sign in, enter 2FA, or approve a risky action.",
+                            jpeg: nil,
+                            provider: provider,
+                            to: &history
+                        )
                         continue
                     }
                     let finalSummary = summary.isEmpty ? "Completed." : summary
                     self.lastSummary = finalSummary
                     appendMessage(role: "assistant", text: finalSummary, taskId: taskId)
                     appendLog(kind: .result, title: "Completed", detail: finalSummary)
-                    pruneOldScreenshots(in: &contents, keepLast: 2)
-                    taskHistories[taskId] = contents
+                    pruneScreenshots(in: &history, provider: provider, keepLast: 2)
+                    taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
                     setTaskState(.idle, taskId: taskId, summary: finalSummary)
                     return
                 }
@@ -574,25 +705,26 @@ final class GeminiNeonAgent: ObservableObject {
                     appendLog(kind: .thought, title: "Step \(step)", detail: textChunks.joined(separator: " "))
                 }
 
-                var responseParts: [[String: Any]] = []
+                var toolResults: [(call: AgentToolCall, response: [String: Any])] = []
                 for call in functionCalls {
                     if Task.isCancelled { return }
+
+                    if let parseError = call.parseError {
+                        appendLog(kind: .error, title: "Invalid arguments: \(call.name)", detail: parseError)
+                        toolResults.append((call, ["ok": false, "error": parseError]))
+                        continue
+                    }
 
                     // Sentinel Guardrail: explicit request_approval tool OR risky shell command
                     if call.name == "request_approval" {
                         let title = (call.args["title"] as? String) ?? "Approval required"
-                        let reason = (call.args["reason"] as? String) ?? "Gemini Neon is requesting confirmation before proceeding."
+                        let reason = (call.args["reason"] as? String) ?? "The agent is requesting confirmation before proceeding."
                         let decision = await waitForApproval(title: title, detail: reason, toolName: call.name, taskId: taskId)
                         if Task.isCancelled { return }
-                        responseParts.append([
-                            "functionResponse": [
-                                "name": call.name,
-                                "response": [
-                                    "approved": decision.approved,
-                                    "note": decision.note ?? (decision.approved ? "User approved." : "User denied.")
-                                ]
-                            ]
-                        ])
+                        toolResults.append((call, [
+                            "approved": decision.approved,
+                            "note": decision.note ?? (decision.approved ? "User approved." : "User denied.")
+                        ]))
                         continue
                     }
 
@@ -605,12 +737,7 @@ final class GeminiNeonAgent: ObservableObject {
                         )
                         if Task.isCancelled { return }
                         if !decision.approved {
-                            responseParts.append([
-                                "functionResponse": [
-                                    "name": call.name,
-                                    "response": ["ok": false, "error": "User denied typing secret '\(secretKey)'."]
-                                ]
-                            ])
+                            toolResults.append((call, ["ok": false, "error": "User denied typing secret '\(secretKey)'."]))
                             continue
                         }
                     }
@@ -624,12 +751,7 @@ final class GeminiNeonAgent: ObservableObject {
                         )
                         if Task.isCancelled { return }
                         if !decision.approved {
-                            responseParts.append([
-                                "functionResponse": [
-                                    "name": call.name,
-                                    "response": ["ok": false, "error": "User denied this command. Do not retry it without asking."]
-                                ]
-                            ])
+                            toolResults.append((call, ["ok": false, "error": "User denied this command. Do not retry it without asking."]))
                             continue
                         }
                     }
@@ -638,34 +760,18 @@ final class GeminiNeonAgent: ObservableObject {
                     appendLog(kind: .action, title: call.name, detail: argSummary)
 
                     let toolResult = await executeTool(name: call.name, args: call.args)
-                    responseParts.append([
-                        "functionResponse": [
-                            "name": call.name,
-                            "response": toolResult
-                        ]
-                    ])
+                    toolResults.append((call, toolResult))
                 }
 
                 let hasGUIAction = functionCalls.contains { $0.name != "run_shell" && $0.name != "request_approval" }
                 try? await Task.sleep(nanoseconds: hasGUIAction ? 600_000_000 : 250_000_000)
                 if Task.isCancelled { return }
 
-                if let jpeg = try? await ScreenCaptureService.shared.captureJPEG(maxWidth: 1280, quality: 0.70) {
-                    responseParts.append([
-                        "inlineData": [
-                            "mimeType": "image/jpeg",
-                            "data": jpeg.base64EncodedString()
-                        ]
-                    ])
-                }
+                let nextJPEG = try? await ScreenCaptureService.shared.captureJPEG(maxWidth: 1280, quality: 0.70)
+                appendToolResults(toolResults, jpeg: nextJPEG, provider: provider, to: &history)
 
-                contents.append([
-                    "role": "user",
-                    "parts": responseParts
-                ])
-
-                pruneOldScreenshots(in: &contents, keepLast: 3)
-                taskHistories[taskId] = contents
+                pruneScreenshots(in: &history, provider: provider, keepLast: screenshotKeepCount)
+                taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
 
             } catch is CancellationError {
                 return
@@ -680,8 +786,132 @@ final class GeminiNeonAgent: ObservableObject {
         appendLog(kind: .info, title: "Reached max steps (\(maxSteps))", detail: limitMsg)
         appendMessage(role: "assistant", text: limitMsg, taskId: taskId)
         self.lastSummary = limitMsg
-        taskHistories[taskId] = contents
+        taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
         setTaskState(.idle, taskId: taskId, summary: limitMsg)
+    }
+
+    private func requestNextTurn(
+        provider: ModelProvider,
+        model: String,
+        apiKey: String,
+        lmStudioBaseURL: String,
+        lmStudioApiKey: String,
+        history: [[String: Any]]
+    ) async throws -> AgentTurnResponse {
+        switch provider {
+        case .lmStudio:
+            return try await LMStudioAPIClient.chatCompletion(
+                baseURL: lmStudioBaseURL,
+                apiKey: lmStudioApiKey,
+                model: model,
+                messages: history
+            )
+        case .gemini:
+            let responseJSON = try await GeminiAPIClient.generateContent(model: model, apiKey: apiKey, contents: history)
+            guard let candidates = responseJSON["candidates"] as? [[String: Any]],
+                  let firstCandidate = candidates.first else {
+                let blockReason = (responseJSON["promptFeedback"] as? [String: Any])?["blockReason"] as? String
+                let errMsg = GeminiAPIClient.extractErrorMessage(from: responseJSON)
+                    ?? blockReason.map { "Blocked by model: \($0)" }
+                    ?? "No candidates returned from \(model)."
+                throw NSError(domain: "GeminiAPI", code: -2, userInfo: [NSLocalizedDescriptionKey: errMsg])
+            }
+
+            let finishReason = (firstCandidate["finishReason"] as? String) ?? "UNKNOWN"
+            guard let modelContent = firstCandidate["content"] as? [String: Any],
+                  let parts = modelContent["parts"] as? [[String: Any]],
+                  !parts.isEmpty else {
+                return AgentTurnResponse(
+                    thoughts: [],
+                    textChunks: [],
+                    toolCalls: [],
+                    finishReason: finishReason,
+                    rawAssistantMessage: nil
+                )
+            }
+
+            var thoughts: [String] = []
+            var textChunks: [String] = []
+            var toolCalls: [AgentToolCall] = []
+            for (index, part) in parts.enumerated() {
+                if let text = part["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if (part["thought"] as? Bool) == true {
+                        thoughts.append(text)
+                    } else {
+                        textChunks.append(text)
+                    }
+                }
+                if let fc = part["functionCall"] as? [String: Any],
+                   let name = fc["name"] as? String {
+                    let args = fc["args"] as? [String: Any] ?? [:]
+                    toolCalls.append(AgentToolCall(id: "gemini_\(index)", name: name, args: args))
+                }
+            }
+            return AgentTurnResponse(
+                thoughts: thoughts,
+                textChunks: textChunks,
+                toolCalls: toolCalls,
+                finishReason: finishReason,
+                rawAssistantMessage: modelContent
+            )
+        }
+    }
+
+    private func appendUserTurn(text: String, jpeg: Data?, provider: ModelProvider, to history: inout [[String: Any]]) {
+        switch provider {
+        case .gemini:
+            var parts: [[String: Any]] = [["text": text]]
+            if let jpeg {
+                parts.append([
+                    "inlineData": [
+                        "mimeType": "image/jpeg",
+                        "data": jpeg.base64EncodedString()
+                    ]
+                ])
+            }
+            history.append(["role": "user", "parts": parts])
+        case .lmStudio:
+            history.append(LMStudioAPIClient.makeUserMessage(text: text, jpeg: jpeg))
+        }
+    }
+
+    private func appendToolResults(
+        _ results: [(call: AgentToolCall, response: [String: Any])],
+        jpeg: Data?,
+        provider: ModelProvider,
+        to history: inout [[String: Any]]
+    ) {
+        switch provider {
+        case .gemini:
+            var responseParts: [[String: Any]] = results.map { item in
+                [
+                    "functionResponse": [
+                        "name": item.call.name,
+                        "response": item.response
+                    ]
+                ]
+            }
+            if let jpeg {
+                responseParts.append([
+                    "inlineData": [
+                        "mimeType": "image/jpeg",
+                        "data": jpeg.base64EncodedString()
+                    ]
+                ])
+            }
+            history.append(["role": "user", "parts": responseParts])
+        case .lmStudio:
+            history.append(contentsOf: LMStudioAPIClient.makeToolResultMessages(results: results, jpeg: jpeg))
+        }
+    }
+
+    private func pruneScreenshots(in history: inout [[String: Any]], provider: ModelProvider, keepLast: Int) {
+        switch provider {
+        case .gemini:
+            pruneOldScreenshots(in: &history, keepLast: keepLast)
+        case .lmStudio:
+            LMStudioAPIClient.pruneOldScreenshots(in: &history, keepLast: keepLast)
+        }
     }
 
     private nonisolated static func looksLikeIncompleteUpdate(_ text: String) -> Bool {

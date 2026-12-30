@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var showFullscreen = false
     @State private var showQRScanner = false
     @State private var apiKeyDraft = ""
+    @State private var lmStudioApiKeyDraft = ""
     @State private var maxStepsDraft = ""
     @State private var settingsFeedback: String?
 
@@ -873,9 +874,59 @@ struct ContentView: View {
                 }
 
                 Section {
-                    TextField("Model", text: $client.model)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    Picker("Provider", selection: Binding(
+                        get: { client.provider },
+                        set: { newProvider in
+                            client.setProvider(newProvider)
+                            if newProvider == .lmStudio {
+                                Task { await client.fetchLMStudioModels() }
+                            }
+                        }
+                    )) {
+                        ForEach(ModelProvider.allCases) { provider in
+                            Text(provider.displayName).tag(provider)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if client.provider == .lmStudio {
+                        TextField(GhostMacDefaults.defaultLMStudioBaseURL, text: $client.lmStudioBaseURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("LM Studio server URL")
+                    }
+
+                    HStack {
+                        TextField(client.provider.defaultModel, text: $client.model)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("Model")
+                        if client.provider == .lmStudio {
+                            if !client.availableLMStudioModels.isEmpty {
+                                Menu("Choose") {
+                                    ForEach(client.availableLMStudioModels) { item in
+                                        Button(item.label) {
+                                            client.model = item.id
+                                        }
+                                    }
+                                }
+                            }
+                            Button {
+                                Task { await client.fetchLMStudioModels(baseURL: client.lmStudioBaseURL) }
+                            } label: {
+                                if client.isLoadingModels {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(client.isLoadingModels)
+                            .accessibilityLabel("Refresh LM Studio models")
+                        }
+                    }
+
                     HStack {
                         Text("Max Steps")
                         Spacer()
@@ -894,9 +945,15 @@ struct ContentView: View {
                                 }
                             }
                     }
-                    SecureField(client.health?.hasApiKey == true ? "•••••••• (configured)" : "Gemini API Key", text: $apiKeyDraft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    if client.provider == .gemini {
+                        SecureField(client.health?.hasApiKey == true ? "•••••••• (configured)" : "Gemini API Key", text: $apiKeyDraft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } else {
+                        SecureField(client.health?.hasLMStudioApiKey == true ? "•••••••• (configured)" : "API Key (optional for local LM Studio)", text: $lmStudioApiKeyDraft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                     Toggle("Auto-approve actions", isOn: Binding(
                         get: { client.autoApprove },
                         set: { newValue in
@@ -907,9 +964,13 @@ struct ContentView: View {
                         }
                     ))
                 } header: {
-                    Text("Gemini Neon")
+                    Text("AI Model")
                 } footer: {
-                    Text("Max steps per run: 1–\(GhostMacDefaults.maxAllowedSteps) (default \(GhostMacDefaults.defaultMaxSteps)).")
+                    if client.provider == .lmStudio {
+                        Text((client.modelsError ?? "Use a vision + tool-use model (e.g. qwen4-35b-a3b). The URL is resolved on your Mac.") + " Max steps per run: 1–\(GhostMacDefaults.maxAllowedSteps) (default \(GhostMacDefaults.defaultMaxSteps)).")
+                    } else {
+                        Text("Max steps per run: 1–\(GhostMacDefaults.maxAllowedSteps) (default \(GhostMacDefaults.defaultMaxSteps)).")
+                    }
                 }
 
                 if let settingsFeedback {
@@ -935,11 +996,13 @@ struct ContentView: View {
                             let msg = await client.pushRemoteConfig(
                                 apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft,
                                 model: client.model,
-                                maxSteps: clampedSteps
+                                maxSteps: clampedSteps,
+                                lmStudioApiKey: lmStudioApiKeyDraft.isEmpty ? nil : lmStudioApiKeyDraft
                             )
                             settingsFeedback = msg
                             if msg.hasPrefix("Saved") {
                                 apiKeyDraft = ""
+                                lmStudioApiKeyDraft = ""
                                 showSettings = false
                             }
                         }
@@ -948,9 +1011,17 @@ struct ContentView: View {
             }
             .onAppear {
                 maxStepsDraft = String(client.maxSteps)
+                if client.provider == .lmStudio {
+                    Task { await client.fetchLMStudioModels() }
+                }
             }
             .onChange(of: client.activeProfileId) { _, _ in
                 maxStepsDraft = String(client.maxSteps)
+                apiKeyDraft = ""
+                lmStudioApiKeyDraft = ""
+                if client.provider == .lmStudio {
+                    Task { await client.fetchLMStudioModels() }
+                }
             }
             .sheet(isPresented: $showQRScanner) {
                 NavigationStack {

@@ -1,8 +1,48 @@
 import Foundation
+import GhostMacShared
+
+struct AgentToolCall {
+    let id: String
+    let name: String
+    let args: [String: Any]
+    let parseError: String?
+
+    init(id: String, name: String, args: [String: Any], parseError: String? = nil) {
+        self.id = id
+        self.name = name
+        self.args = args
+        self.parseError = parseError
+    }
+}
+
+struct AgentTurnResponse {
+    let thoughts: [String]
+    let textChunks: [String]
+    let toolCalls: [AgentToolCall]
+    let finishReason: String
+    let rawAssistantMessage: [String: Any]?
+
+    var isEmpty: Bool {
+        thoughts.isEmpty && textChunks.isEmpty && toolCalls.isEmpty
+    }
+}
 
 enum GeminiAPIClient {
-    static let systemInstruction = """
-    You are Gemini Neon, a fully autonomous personal AI agent controlling a macOS computer on behalf of the user.
+    static func systemInstruction(for provider: ModelProvider) -> String {
+        let agentName = provider == .gemini ? "Gemini Neon" : "GhostMac"
+        return """
+        You are \(agentName), a fully autonomous personal AI agent controlling a macOS computer on behalf of the user.
+        \(systemInstructionBody)
+        """
+    }
+
+    static func buildFullSystemPrompt(for provider: ModelProvider) -> String {
+        let base = systemInstruction(for: provider)
+        let extraContext = AgentBrainStore.shared.buildSystemContextBlock()
+        return extraContext.isEmpty ? base : base + "\n\n" + extraContext
+    }
+
+    private static let systemInstructionBody = """
     You receive screenshots of the primary macOS display. All x and y coordinates are normalized integers from 0 to 1000, where (0, 0) is the top-left corner of the screen and (1000, 1000) is the bottom-right corner.
 
     Autonomy & Execution Rules:
@@ -37,10 +77,7 @@ enum GeminiAPIClient {
             ]
         }
 
-        let extraContext = AgentBrainStore.shared.buildSystemContextBlock()
-        let fullSystemPrompt = extraContext.isEmpty
-            ? systemInstruction
-            : systemInstruction + "\n\n" + extraContext
+        let fullSystemPrompt = buildFullSystemPrompt(for: .gemini)
 
         let body: [String: Any] = [
             "systemInstruction": [

@@ -169,6 +169,15 @@ final class GhostMacHTTPServer: @unchecked Sendable {
             let status = await MainActor.run { GeminiNeonAgent.shared.statusResponse() }
             return jsonResponse(status: 200, body: status)
 
+        case ("GET", "/models"):
+            let (configuredURL, apiKey) = await MainActor.run {
+                (GeminiNeonAgent.shared.lmStudioBaseURL, GeminiNeonAgent.shared.effectiveLMStudioApiKey)
+            }
+            let requested = req.queryItems["baseURL"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let targetURL = requested.isEmpty ? configuredURL : requested
+            let response = await LMStudioAPIClient.listModels(baseURL: targetURL, apiKey: apiKey)
+            return jsonResponse(status: 200, body: response)
+
         case ("GET", "/memory"):
             let mem = AgentBrainStore.shared.readMemory()
             return jsonResponse(status: 200, body: ["memory": mem])
@@ -221,7 +230,12 @@ final class GhostMacHTTPServer: @unchecked Sendable {
                 return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Invalid JSON payload"))
             }
             let result = await MainActor.run {
-                GeminiNeonAgent.shared.startPrompt(payload.prompt, modelOverride: payload.model, maxStepsOverride: payload.maxSteps)
+                GeminiNeonAgent.shared.startPrompt(
+                    payload.prompt,
+                    modelOverride: payload.model,
+                    maxStepsOverride: payload.maxSteps,
+                    providerOverride: payload.provider
+                )
             }
             return jsonResponse(status: result.ok ? 200 : 400, body: result)
 
@@ -234,7 +248,15 @@ final class GhostMacHTTPServer: @unchecked Sendable {
                 return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Invalid JSON payload"))
             }
             await MainActor.run {
-                GeminiNeonAgent.shared.saveConfig(apiKey: payload.apiKey, model: payload.model, autoApprove: payload.autoApprove, maxSteps: payload.maxSteps)
+                GeminiNeonAgent.shared.saveConfig(
+                    apiKey: payload.apiKey,
+                    model: payload.model,
+                    autoApprove: payload.autoApprove,
+                    maxSteps: payload.maxSteps,
+                    provider: payload.provider,
+                    lmStudioBaseURL: payload.lmStudioBaseURL,
+                    lmStudioApiKey: payload.lmStudioApiKey
+                )
             }
             return jsonResponse(status: 200, body: SimpleResponse(ok: true, message: "Configuration saved on this Mac"))
 

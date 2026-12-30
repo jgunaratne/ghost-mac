@@ -7,6 +7,7 @@ struct GhostMacSettingsView: View {
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var apiKeyDraft = ""
+    @State private var lmStudioApiKeyDraft = ""
     @State private var maxStepsDraft = ""
     @State private var showPairingQR = false
     @State private var settingsFeedback: String?
@@ -19,7 +20,7 @@ struct GhostMacSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("GhostMac Settings")
                         .font(.title3.weight(.semibold))
-                    Text("Manage saved Macs, Gemini Neon configuration, and iOS pairing.")
+                    Text("Manage saved Macs, AI model provider, and iOS pairing.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -109,13 +110,86 @@ struct GhostMacSettingsView: View {
                             .accessibilityLabel("Shared bearer token")
                     }
                     GridRow {
+                        Text("Provider")
+                            .font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(width: 68, alignment: .trailing)
+                        Picker("Provider", selection: Binding(
+                            get: { client.provider },
+                            set: { newProvider in
+                                client.setProvider(newProvider)
+                                if newProvider == .lmStudio {
+                                    Task { await client.fetchLMStudioModels() }
+                                }
+                            }
+                        )) {
+                            ForEach(ModelProvider.allCases) { provider in
+                                Text(provider.displayName).tag(provider)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .accessibilityLabel("AI model provider")
+                    }
+                    if client.provider == .lmStudio {
+                        GridRow {
+                            Text("LM Studio")
+                                .font(.footnote)
+                                .foregroundStyle(.primary.opacity(0.85))
+                                .frame(width: 68, alignment: .trailing)
+                            TextField(GhostMacDefaults.defaultLMStudioBaseURL, text: $client.lmStudioBaseURL)
+                                .textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("LM Studio server URL on the controlled Mac")
+                        }
+                    }
+                    GridRow {
                         Text("Model")
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.85))
                             .frame(width: 68, alignment: .trailing)
-                        TextField("gemini-4-neon", text: $client.model)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Gemini model name")
+                        HStack(spacing: 6) {
+                            TextField(client.provider.defaultModel, text: $client.model)
+                                .textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("Model name")
+                            if client.provider == .lmStudio {
+                                if !client.availableLMStudioModels.isEmpty {
+                                    Menu {
+                                        ForEach(client.availableLMStudioModels) { item in
+                                            Button(item.label) {
+                                                client.model = item.id
+                                            }
+                                        }
+                                    } label: {
+                                        Text("Choose")
+                                            .font(.footnote)
+                                    }
+                                    .fixedSize()
+                                    .accessibilityLabel("Choose an LM Studio model")
+                                }
+                                Button {
+                                    Task { await client.fetchLMStudioModels(baseURL: client.lmStudioBaseURL) }
+                                } label: {
+                                    if client.isLoadingModels {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                    }
+                                }
+                                .disabled(client.isLoadingModels)
+                                .help("Refresh models from LM Studio on \(client.activeProfileName)")
+                                .accessibilityLabel("Refresh LM Studio models")
+                            }
+                        }
+                    }
+                    if client.provider == .lmStudio {
+                        GridRow {
+                            Color.clear.frame(width: 68, height: 1)
+                            Text(client.modelsError ?? "Use a vision + tool-use model (e.g. qwen4-35b-a3b). URL is resolved on \(client.activeProfileName).")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     GridRow {
                         Text("Max Steps")
@@ -146,12 +220,21 @@ struct GhostMacSettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.85))
                             .frame(width: 68, alignment: .trailing)
-                        SecureField(
-                            client.health?.hasApiKey == true ? "•••••••• (saved on Mac)" : "Paste Gemini API key",
-                            text: $apiKeyDraft
-                        )
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Gemini API key")
+                        if client.provider == .gemini {
+                            SecureField(
+                                client.health?.hasApiKey == true ? "•••••••• (saved on Mac)" : "Paste Gemini API key",
+                                text: $apiKeyDraft
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Gemini API key")
+                        } else {
+                            SecureField(
+                                client.health?.hasLMStudioApiKey == true ? "•••••••• (saved on Mac)" : "Optional (leave blank for local LM Studio)",
+                                text: $lmStudioApiKeyDraft
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("LM Studio API key (optional)")
+                        }
                     }
                 }
 
@@ -249,11 +332,13 @@ struct GhostMacSettingsView: View {
                         let msg = await client.pushRemoteConfig(
                             apiKey: apiKeyDraft.isEmpty ? nil : apiKeyDraft,
                             model: client.model,
-                            maxSteps: clampedSteps
+                            maxSteps: clampedSteps,
+                            lmStudioApiKey: lmStudioApiKeyDraft.isEmpty ? nil : lmStudioApiKeyDraft
                         )
                         isSaving = false
                         if msg.hasPrefix("Saved") {
                             apiKeyDraft = ""
+                            lmStudioApiKeyDraft = ""
                             settingsFeedback = nil
                             if let onClose {
                                 onClose()
@@ -274,9 +359,17 @@ struct GhostMacSettingsView: View {
         .frame(width: 470)
         .onAppear {
             maxStepsDraft = String(client.maxSteps)
+            if client.provider == .lmStudio {
+                Task { await client.fetchLMStudioModels() }
+            }
         }
         .onChange(of: client.activeProfileId) { _, _ in
             maxStepsDraft = String(client.maxSteps)
+            apiKeyDraft = ""
+            lmStudioApiKeyDraft = ""
+            if client.provider == .lmStudio {
+                Task { await client.fetchLMStudioModels() }
+            }
         }
     }
 }

@@ -26,6 +26,11 @@ let package = Package(
             name: "GhostMac",
             dependencies: ["GhostMacShared"],
             path: "Sources/GhostMac"
+        ),
+        .testTarget(
+            name: "GhostMacTests",
+            dependencies: ["GhostMacShared", "GhostMacAgent"],
+            path: "Tests/GhostMacTests"
         )
     ]
 )

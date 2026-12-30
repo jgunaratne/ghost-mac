@@ -8,16 +8,24 @@ final class AgentAppController: ObservableObject {
     @Published var serverMessage = "Starting..."
     @Published var screenGranted = false
     @Published var accessibilityGranted = false
+    @Published var providerInput: ModelProvider = GhostMacDefaults.defaultProvider
     @Published var apiKeyInput: String = ""
     @Published var modelInput: String = GhostMacDefaults.defaultModel
+    @Published var lmStudioURLInput: String = GhostMacDefaults.defaultLMStudioBaseURL
+    @Published var lmStudioApiKeyInput: String = ""
+    @Published var availableModels: [AvailableModel] = []
+    @Published var isLoadingModels = false
+    @Published var modelsError: String?
+
+    private var geminiModelDraft: String = GhostMacDefaults.defaultModel
+    private var lmStudioModelDraft: String = GhostMacDefaults.defaultLMStudioModel
 
     let agent = GeminiNeonAgent.shared
     private var server: GhostMacHTTPServer?
     private var permissionTimer: Timer?
 
     init() {
-        self.apiKeyInput = agent.apiKey
-        self.modelInput = agent.model
+        syncFromAgent()
         refreshPermissions()
         startServer()
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
@@ -59,8 +67,57 @@ final class AgentAppController: ObservableObject {
         }
     }
 
+    func syncFromAgent() {
+        providerInput = agent.provider
+        apiKeyInput = agent.apiKey
+        modelInput = agent.model
+        lmStudioURLInput = agent.lmStudioBaseURL
+        lmStudioApiKeyInput = agent.lmStudioApiKey
+        geminiModelDraft = agent.geminiModel
+        lmStudioModelDraft = agent.lmStudioModel
+    }
+
+    func selectProvider(_ newProvider: ModelProvider) {
+        guard newProvider != providerInput else { return }
+        let current = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty {
+            switch providerInput {
+            case .gemini: geminiModelDraft = current
+            case .lmStudio: lmStudioModelDraft = current
+            }
+        }
+        providerInput = newProvider
+        modelInput = newProvider == .gemini ? geminiModelDraft : lmStudioModelDraft
+        if newProvider == .lmStudio {
+            Task { await refreshLMStudioModels() }
+        }
+    }
+
+    func refreshLMStudioModels() async {
+        isLoadingModels = true
+        modelsError = nil
+        let res = await LMStudioAPIClient.listModels(baseURL: lmStudioURLInput, apiKey: lmStudioApiKeyInput)
+        isLoadingModels = false
+        if res.ok {
+            availableModels = res.models
+            if res.models.isEmpty {
+                modelsError = "No chat models found in LM Studio."
+            }
+        } else {
+            availableModels = []
+            modelsError = res.error
+        }
+    }
+
     func saveSettings() {
-        agent.saveConfig(apiKey: apiKeyInput, model: modelInput)
+        agent.saveConfig(
+            apiKey: apiKeyInput,
+            model: modelInput,
+            provider: providerInput,
+            lmStudioBaseURL: lmStudioURLInput,
+            lmStudioApiKey: lmStudioApiKeyInput
+        )
+        lmStudioURLInput = agent.lmStudioBaseURL
     }
 }
 
@@ -99,7 +156,7 @@ struct AgentMenuView: View {
                         Text("Screen & System Audio Recording")
                             .font(.footnote.weight(.medium))
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("Add /Applications/GhostMacAgent.app for live display & Gemini vision")
+                        Text("Add /Applications/GhostMacAgent.app for live display & agent vision")
                             .font(.footnote)
                             .foregroundStyle(.primary.opacity(0.8))
                             .fixedSize(horizontal: false, vertical: true)
@@ -148,28 +205,93 @@ struct AgentMenuView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Gemini Neon")
+                Text("AI Model")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.primary.opacity(0.85))
 
-                HStack {
+                Picker("Provider", selection: Binding(
+                    get: { controller.providerInput },
+                    set: { controller.selectProvider($0) }
+                )) {
+                    ForEach(ModelProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Model provider")
+
+                if controller.providerInput == .lmStudio {
+                    HStack {
+                        Text("URL")
+                            .font(.footnote)
+                            .frame(width: 52, alignment: .leading)
+                        TextField(GhostMacDefaults.defaultLMStudioBaseURL, text: $controller.lmStudioURLInput)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .accessibilityLabel("LM Studio base URL")
+                    }
+                }
+
+                HStack(spacing: 4) {
                     Text("Model")
                         .font(.footnote)
                         .frame(width: 52, alignment: .leading)
-                    TextField("gemini-4-neon", text: $controller.modelInput)
+                    TextField(controller.providerInput.defaultModel, text: $controller.modelInput)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
-                        .accessibilityLabel("Gemini model name")
+                        .accessibilityLabel("Model name")
+                    if controller.providerInput == .lmStudio {
+                        if !controller.availableModels.isEmpty {
+                            Menu {
+                                ForEach(controller.availableModels) { item in
+                                    Button(item.label) {
+                                        controller.modelInput = item.id
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .help("Choose a model from LM Studio")
+                            .accessibilityLabel("Choose LM Studio model")
+                        }
+                        Button {
+                            Task { await controller.refreshLMStudioModels() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .controlSize(.small)
+                        .disabled(controller.isLoadingModels)
+                        .help("Refresh models from LM Studio")
+                        .accessibilityLabel("Refresh LM Studio models")
+                    }
+                }
+
+                if controller.providerInput == .lmStudio, let err = controller.modelsError {
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 HStack {
                     Text("API Key")
                         .font(.footnote)
                         .frame(width: 52, alignment: .leading)
-                    SecureField("Paste Gemini API key", text: $controller.apiKeyInput)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                        .accessibilityLabel("Gemini API key")
+                    if controller.providerInput == .gemini {
+                        SecureField("Paste Gemini API key", text: $controller.apiKeyInput)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .accessibilityLabel("Gemini API key")
+                    } else {
+                        SecureField("Optional (local)", text: $controller.lmStudioApiKeyInput)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .accessibilityLabel("LM Studio API key (optional)")
+                    }
                 }
 
                 HStack {
@@ -234,8 +356,10 @@ struct AgentMenuView: View {
         .frame(width: 310)
         .onAppear {
             controller.refreshPermissions()
-            controller.apiKeyInput = agent.apiKey
-            controller.modelInput = agent.model
+            controller.syncFromAgent()
+            if controller.providerInput == .lmStudio {
+                Task { await controller.refreshLMStudioModels() }
+            }
         }
     }
 }

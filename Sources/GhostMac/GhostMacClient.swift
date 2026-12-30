@@ -12,9 +12,17 @@ final class GhostMacClient: ObservableObject {
     @Published var profileName: String
     @Published var serverURL: String
     @Published var token: String
+    @Published var provider: ModelProvider
     @Published var model: String
+    @Published var lmStudioBaseURL: String
     @Published var maxSteps: Int
     @Published var autoApprove: Bool = false
+    @Published var availableLMStudioModels: [AvailableModel] = []
+    @Published var isLoadingModels = false
+    @Published var modelsError: String?
+
+    private var geminiModel: String
+    private var lmStudioModel: String
 
     @Published var isConnected = false
     @Published var health: AgentHealth?
@@ -74,7 +82,12 @@ final class GhostMacClient: ObservableObject {
         self.profileName = active.name
         self.serverURL = active.serverURL
         self.token = active.token.isEmpty ? fileToken : active.token
+        let activeProvider = active.provider ?? GhostMacDefaults.defaultProvider
+        self.provider = activeProvider
         self.model = active.model
+        self.lmStudioBaseURL = active.lmStudioBaseURL ?? GhostMacDefaults.defaultLMStudioBaseURL
+        self.geminiModel = active.geminiModel ?? (activeProvider == .gemini ? active.model : GhostMacDefaults.defaultModel)
+        self.lmStudioModel = active.lmStudioModel ?? (activeProvider == .lmStudio ? active.model : GhostMacDefaults.defaultLMStudioModel)
         self.maxSteps = GhostMacDefaults.clampMaxSteps(active.maxSteps ?? GhostMacDefaults.defaultMaxSteps)
 
         let cfg = URLSessionConfiguration.ephemeral
@@ -112,7 +125,14 @@ final class GhostMacClient: ObservableObject {
         profileName = target.name
         serverURL = target.serverURL
         token = target.token
+        let targetProvider = target.provider ?? GhostMacDefaults.defaultProvider
+        provider = targetProvider
         model = target.model
+        lmStudioBaseURL = target.lmStudioBaseURL ?? GhostMacDefaults.defaultLMStudioBaseURL
+        geminiModel = target.geminiModel ?? (targetProvider == .gemini ? target.model : GhostMacDefaults.defaultModel)
+        lmStudioModel = target.lmStudioModel ?? (targetProvider == .lmStudio ? target.model : GhostMacDefaults.defaultLMStudioModel)
+        availableLMStudioModels = []
+        modelsError = nil
         maxSteps = GhostMacDefaults.clampMaxSteps(target.maxSteps ?? GhostMacDefaults.defaultMaxSteps)
         persistProfiles()
 
@@ -141,18 +161,25 @@ final class GhostMacClient: ObservableObject {
         serverURL: String,
         token: String,
         model: String = GhostMacDefaults.defaultModel,
-        maxSteps: Int = GhostMacDefaults.defaultMaxSteps
+        maxSteps: Int = GhostMacDefaults.defaultMaxSteps,
+        provider: ModelProvider = GhostMacDefaults.defaultProvider,
+        lmStudioBaseURL: String = GhostMacDefaults.defaultLMStudioBaseURL
     ) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = GhostMacURL.normalizeHTTPBase(serverURL)
         let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? GhostMacDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? provider.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanLMURL = GhostMacURL.normalizeOpenAIBase(lmStudioBaseURL)
         let profile = MacProfile(
             name: cleanName.isEmpty ? (URL(string: cleanURL)?.host ?? "Mac") : cleanName,
             serverURL: cleanURL,
             token: cleanToken.isEmpty ? TokenStore.loadToken() : cleanToken,
             model: cleanModel,
-            maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps)
+            maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps),
+            provider: provider,
+            lmStudioBaseURL: cleanLMURL,
+            geminiModel: provider == .gemini ? cleanModel : GhostMacDefaults.defaultModel,
+            lmStudioModel: provider == .lmStudio ? cleanModel : GhostMacDefaults.defaultLMStudioModel
         )
         profiles.append(profile)
         persistProfiles()
@@ -231,12 +258,32 @@ final class GhostMacClient: ObservableObject {
         URL(string: normalizedBaseURL)?.host ?? serverURL
     }
 
+    func setProvider(_ newProvider: ModelProvider) {
+        guard newProvider != provider else { return }
+        let current = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty {
+            switch provider {
+            case .gemini: geminiModel = current
+            case .lmStudio: lmStudioModel = current
+            }
+        }
+        provider = newProvider
+        model = newProvider == .gemini ? geminiModel : lmStudioModel
+    }
+
     func saveLocalSettings() {
         let normalized = normalizedBaseURL
         serverURL = normalized
         let cleanName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? GhostMacDefaults.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? provider.defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanLMURL = GhostMacURL.normalizeOpenAIBase(lmStudioBaseURL)
+        model = cleanModel
+        lmStudioBaseURL = cleanLMURL
+        switch provider {
+        case .gemini: geminiModel = cleanModel
+        case .lmStudio: lmStudioModel = cleanModel
+        }
         let cleanMaxSteps = GhostMacDefaults.clampMaxSteps(maxSteps)
         maxSteps = cleanMaxSteps
         if let activeId = activeProfileId, let idx = profiles.firstIndex(where: { $0.id == activeId }) {
@@ -245,6 +292,10 @@ final class GhostMacClient: ObservableObject {
             profiles[idx].token = cleanToken
             profiles[idx].model = cleanModel
             profiles[idx].maxSteps = cleanMaxSteps
+            profiles[idx].provider = provider
+            profiles[idx].lmStudioBaseURL = cleanLMURL
+            profiles[idx].geminiModel = geminiModel
+            profiles[idx].lmStudioModel = lmStudioModel
         }
         persistProfiles()
     }
@@ -323,6 +374,24 @@ final class GhostMacClient: ObservableObject {
                 if let remoteAuto = h.autoApprove {
                     self.autoApprove = remoteAuto
                 }
+                if let activeId = self.activeProfileId,
+                   let idx = self.profiles.firstIndex(where: { $0.id == activeId }),
+                   self.profiles[idx].provider == nil,
+                   let remoteProvider = h.provider {
+                    self.provider = remoteProvider
+                    self.profiles[idx].provider = remoteProvider
+                    if let remoteLMURL = h.lmStudioBaseURL, !remoteLMURL.isEmpty {
+                        self.lmStudioBaseURL = remoteLMURL
+                        self.profiles[idx].lmStudioBaseURL = remoteLMURL
+                    }
+                    if remoteProvider == .lmStudio, !h.model.isEmpty {
+                        self.model = h.model
+                        self.lmStudioModel = h.model
+                        self.profiles[idx].model = h.model
+                        self.profiles[idx].lmStudioModel = h.model
+                    }
+                    self.persistProfiles()
+                }
                 self.isConnected = true
                 self.connectionError = nil
             } else if http.statusCode == 401 {
@@ -376,7 +445,7 @@ final class GhostMacClient: ObservableObject {
         feedbackMessage = nil
         defer { isSendingPrompt = false }
 
-        let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
+        let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps), provider: provider)
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/prompt", method: "POST", body: body) else { return }
 
@@ -488,18 +557,64 @@ final class GhostMacClient: ObservableObject {
         }
     }
 
-    func pushRemoteConfig(apiKey: String?, model: String, autoApprove: Bool? = nil, maxSteps: Int? = nil) async -> String {
+    func fetchLMStudioModels(baseURL: String? = nil) async {
+        isLoadingModels = true
+        modelsError = nil
+        defer { isLoadingModels = false }
+
+        let target = GhostMacURL.normalizeOpenAIBase(baseURL ?? lmStudioBaseURL)
+        let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? target
+        guard var req = makeRequest(path: "/models?baseURL=\(encoded)") else {
+            modelsError = "Invalid server URL."
+            return
+        }
+        req.timeoutInterval = 10
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return }
+            if http.statusCode == 200, let decoded = try? decoder.decode(AvailableModelsResponse.self, from: data) {
+                if decoded.ok {
+                    availableLMStudioModels = decoded.models
+                    if decoded.models.isEmpty {
+                        modelsError = "No chat models found in LM Studio."
+                    }
+                } else {
+                    availableLMStudioModels = []
+                    modelsError = decoded.error ?? "Could not list LM Studio models."
+                }
+            } else if http.statusCode == 404 {
+                modelsError = "Update GhostMacAgent on \(displayHostName) to browse LM Studio models."
+            } else {
+                modelsError = "Could not fetch models (HTTP \(http.statusCode))."
+            }
+        } catch {
+            modelsError = "Could not reach \(displayHostName) to list LM Studio models."
+        }
+    }
+
+    func pushRemoteConfig(
+        apiKey: String?,
+        model: String,
+        autoApprove: Bool? = nil,
+        maxSteps: Int? = nil,
+        lmStudioApiKey: String? = nil
+    ) async -> String {
         if let maxSteps {
             self.maxSteps = GhostMacDefaults.clampMaxSteps(maxSteps)
         }
+        self.model = model
         saveLocalSettings()
         videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
         let keyToSend = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? apiKey : nil
+        let lmKeyToSend = (lmStudioApiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? lmStudioApiKey : nil
         let payload = ConfigUpdateRequest(
             apiKey: keyToSend,
-            model: model,
+            model: self.model,
             autoApprove: autoApprove ?? self.autoApprove,
-            maxSteps: self.maxSteps
+            maxSteps: self.maxSteps,
+            provider: self.provider,
+            lmStudioBaseURL: self.lmStudioBaseURL,
+            lmStudioApiKey: lmKeyToSend
         )
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/config", method: "POST", body: body) else {
@@ -521,7 +636,14 @@ final class GhostMacClient: ObservableObject {
     }
 
     func pairingQRCodeImage() -> NSImage? {
-        let payload = PairingPayload(name: activeProfileName, serverURL: normalizedBaseURL, token: token, model: model)
+        let payload = PairingPayload(
+            name: activeProfileName,
+            serverURL: normalizedBaseURL,
+            token: token,
+            model: model,
+            provider: provider,
+            lmStudioBaseURL: lmStudioBaseURL
+        )
         guard let data = try? JSONEncoder().encode(payload) else { return nil }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = data

@@ -1,9 +1,34 @@
 import Foundation
 
+public enum ModelProvider: String, Codable, Sendable, CaseIterable, Identifiable {
+    case gemini
+    case lmStudio = "lmstudio"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .gemini: return "Gemini"
+        case .lmStudio: return "LM Studio"
+        }
+    }
+
+    public var defaultModel: String {
+        switch self {
+        case .gemini: return GhostMacDefaults.defaultModel
+        case .lmStudio: return GhostMacDefaults.defaultLMStudioModel
+        }
+    }
+}
+
 public enum GhostMacDefaults {
     public static let defaultHost = "studio.local"
     public static let defaultPort: Int = 7821
+    public static let defaultProvider: ModelProvider = .gemini
     public static let defaultModel = "gemini-4-neon"
+    public static let defaultLMStudioModel = "qwen4-35b-a3b"
+    public static let defaultLMStudioPort: Int = 1234
+    public static let defaultLMStudioBaseURL = "http://127.0.0.1:1234/v1"
     public static let defaultMaxSteps = 100
     public static let maxAllowedSteps = 1000
     public static let tokenFilePath = ("~/.ghostmac-token" as NSString).expandingTildeInPath
@@ -11,6 +36,53 @@ public enum GhostMacDefaults {
 
     public static func clampMaxSteps(_ value: Int) -> Int {
         max(1, min(maxAllowedSteps, value))
+    }
+}
+
+public struct AvailableModel: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let displayName: String?
+    public let supportsVision: Bool?
+    public let supportsToolUse: Bool?
+    public let isLoaded: Bool?
+
+    public init(
+        id: String,
+        displayName: String? = nil,
+        supportsVision: Bool? = nil,
+        supportsToolUse: Bool? = nil,
+        isLoaded: Bool? = nil
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.supportsVision = supportsVision
+        self.supportsToolUse = supportsToolUse
+        self.isLoaded = isLoaded
+    }
+
+    public var label: String {
+        let name = (displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? displayName!
+            : id
+        var tags: [String] = []
+        if isLoaded == true { tags.append("loaded") }
+        if supportsVision == true { tags.append("vision") }
+        if supportsVision == false { tags.append("text-only") }
+        return tags.isEmpty ? name : "\(name) (\(tags.joined(separator: ", ")))"
+    }
+}
+
+public struct AvailableModelsResponse: Codable, Sendable {
+    public let ok: Bool
+    public let baseURL: String
+    public let models: [AvailableModel]
+    public let error: String?
+
+    public init(ok: Bool, baseURL: String, models: [AvailableModel], error: String? = nil) {
+        self.ok = ok
+        self.baseURL = baseURL
+        self.models = models
+        self.error = error
     }
 }
 
@@ -59,6 +131,22 @@ public struct AgentHealth: Codable, Sendable {
     public let stepCount: Int
     public let autoApprove: Bool?
     public let maxSteps: Int?
+    public let provider: ModelProvider?
+    public let lmStudioBaseURL: String?
+    public let hasLMStudioApiKey: Bool?
+
+    public var effectiveProvider: ModelProvider {
+        provider ?? .gemini
+    }
+
+    public var effectiveLMStudioBaseURL: String {
+        let trimmed = lmStudioBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? GhostMacDefaults.defaultLMStudioBaseURL : trimmed
+    }
+
+    public var needsApiKey: Bool {
+        effectiveProvider == .gemini && !hasApiKey
+    }
 
     public init(
         hostname: String,
@@ -72,7 +160,10 @@ public struct AgentHealth: Codable, Sendable {
         currentPrompt: String?,
         stepCount: Int,
         autoApprove: Bool? = nil,
-        maxSteps: Int? = nil
+        maxSteps: Int? = nil,
+        provider: ModelProvider? = nil,
+        lmStudioBaseURL: String? = nil,
+        hasLMStudioApiKey: Bool? = nil
     ) {
         self.hostname = hostname
         self.state = state
@@ -86,6 +177,9 @@ public struct AgentHealth: Codable, Sendable {
         self.stepCount = stepCount
         self.autoApprove = autoApprove
         self.maxSteps = maxSteps
+        self.provider = provider
+        self.lmStudioBaseURL = lmStudioBaseURL
+        self.hasLMStudioApiKey = hasLMStudioApiKey
     }
 }
 
@@ -239,6 +333,7 @@ public struct AgentStatusResponse: Codable, Sendable {
     public let pendingApproval: PendingApproval?
     public let tasks: [GhostMacTaskRecord]
     public let schedules: [ScheduledTask]
+    public let provider: ModelProvider?
 
     public init(
         state: AgentRunState,
@@ -251,7 +346,8 @@ public struct AgentStatusResponse: Codable, Sendable {
         activeTaskId: UUID? = nil,
         pendingApproval: PendingApproval? = nil,
         tasks: [GhostMacTaskRecord] = [],
-        schedules: [ScheduledTask] = []
+        schedules: [ScheduledTask] = [],
+        provider: ModelProvider? = nil
     ) {
         self.state = state
         self.model = model
@@ -264,6 +360,7 @@ public struct AgentStatusResponse: Codable, Sendable {
         self.pendingApproval = pendingApproval
         self.tasks = tasks
         self.schedules = schedules
+        self.provider = provider
     }
 }
 
@@ -271,11 +368,13 @@ public struct PromptRequest: Codable, Sendable {
     public let prompt: String
     public let model: String?
     public let maxSteps: Int?
+    public let provider: ModelProvider?
 
-    public init(prompt: String, model: String? = nil, maxSteps: Int? = nil) {
+    public init(prompt: String, model: String? = nil, maxSteps: Int? = nil, provider: ModelProvider? = nil) {
         self.prompt = prompt
         self.model = model
         self.maxSteps = maxSteps
+        self.provider = provider
     }
 }
 
@@ -284,12 +383,26 @@ public struct ConfigUpdateRequest: Codable, Sendable {
     public let model: String?
     public let autoApprove: Bool?
     public let maxSteps: Int?
+    public let provider: ModelProvider?
+    public let lmStudioBaseURL: String?
+    public let lmStudioApiKey: String?
 
-    public init(apiKey: String? = nil, model: String? = nil, autoApprove: Bool? = nil, maxSteps: Int? = nil) {
+    public init(
+        apiKey: String? = nil,
+        model: String? = nil,
+        autoApprove: Bool? = nil,
+        maxSteps: Int? = nil,
+        provider: ModelProvider? = nil,
+        lmStudioBaseURL: String? = nil,
+        lmStudioApiKey: String? = nil
+    ) {
         self.apiKey = apiKey
         self.model = model
         self.autoApprove = autoApprove
         self.maxSteps = maxSteps
+        self.provider = provider
+        self.lmStudioBaseURL = lmStudioBaseURL
+        self.lmStudioApiKey = lmStudioApiKey
     }
 }
 
@@ -310,6 +423,10 @@ public struct MacProfile: Codable, Identifiable, Sendable, Equatable {
     public var token: String
     public var model: String
     public var maxSteps: Int?
+    public var provider: ModelProvider?
+    public var lmStudioBaseURL: String?
+    public var geminiModel: String?
+    public var lmStudioModel: String?
 
     public init(
         id: UUID = UUID(),
@@ -317,7 +434,11 @@ public struct MacProfile: Codable, Identifiable, Sendable, Equatable {
         serverURL: String,
         token: String,
         model: String = GhostMacDefaults.defaultModel,
-        maxSteps: Int? = nil
+        maxSteps: Int? = nil,
+        provider: ModelProvider? = nil,
+        lmStudioBaseURL: String? = nil,
+        geminiModel: String? = nil,
+        lmStudioModel: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -325,6 +446,10 @@ public struct MacProfile: Codable, Identifiable, Sendable, Equatable {
         self.token = token
         self.model = model
         self.maxSteps = maxSteps
+        self.provider = provider
+        self.lmStudioBaseURL = lmStudioBaseURL
+        self.geminiModel = geminiModel
+        self.lmStudioModel = lmStudioModel
     }
 }
 
@@ -333,12 +458,23 @@ public struct PairingPayload: Codable, Sendable {
     public let serverURL: String
     public let token: String
     public let model: String
+    public let provider: ModelProvider?
+    public let lmStudioBaseURL: String?
 
-    public init(name: String? = nil, serverURL: String, token: String, model: String = GhostMacDefaults.defaultModel) {
+    public init(
+        name: String? = nil,
+        serverURL: String,
+        token: String,
+        model: String = GhostMacDefaults.defaultModel,
+        provider: ModelProvider? = nil,
+        lmStudioBaseURL: String? = nil
+    ) {
         self.name = name
         self.serverURL = serverURL
         self.token = token
         self.model = model
+        self.provider = provider
+        self.lmStudioBaseURL = lmStudioBaseURL
     }
 }
 
@@ -357,6 +493,35 @@ public enum GhostMacURL {
             } else {
                 s = "http://\(s):\(defaultPort)"
             }
+        }
+        return s
+    }
+
+    /// Normalizes an LM Studio / OpenAI-compatible base URL such as "127.0.0.1:1234",
+    /// "http://localhost:1234", "http://127.0.0.1:1234/v1/", or ".../v1/chat/completions"
+    /// into a base URL ending without a trailing slash (appending "/v1" when no path is given).
+    public static func normalizeOpenAIBase(_ raw: String, defaultPort: Int = GhostMacDefaults.defaultLMStudioPort) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty {
+            return GhostMacDefaults.defaultLMStudioBaseURL
+        }
+        while s.hasSuffix("/") { s.removeLast() }
+        if !s.contains("://") {
+            let hostPart = s.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? s
+            if hostPart.contains(":") {
+                s = "http://\(s)"
+            } else if let slash = s.firstIndex(of: "/") {
+                s = "http://\(s[..<slash]):\(defaultPort)\(s[slash...])"
+            } else {
+                s = "http://\(s):\(defaultPort)"
+            }
+        }
+        if s.lowercased().hasSuffix("/chat/completions") {
+            s.removeLast("/chat/completions".count)
+            while s.hasSuffix("/") { s.removeLast() }
+        }
+        if let comps = URLComponents(string: s), comps.path.isEmpty || comps.path == "/" {
+            s += "/v1"
         }
         return s
     }
