@@ -35,7 +35,7 @@ On the Mac running `GhostMacAgent.app`, open **System Settings → Privacy & Sec
 Open **GhostMac** in your menu bar → **Settings** (or the `GhostMacAgent` menu bar / iOS Settings) and choose a **Provider**:
 
 - **Gemini:** Enter your model (default `gemini-4-neon`) and Google AI Studio Gemini API key, then click **Save & Push**.
-- **LM Studio (open-source / local):** Start the LM Studio local server on the controlled Mac (e.g. `lms server start`), select **LM Studio**, confirm the base URL (default `http://127.0.0.1:1234/v1`, also works with other OpenAI-compatible servers), and pick or enter a vision + tool-use model such as `qwen4-35b-a3b` or `gemma-4-26b-a4b-it-qat`. No API key is required for a local server. Click **Save & Push**.
+- **LM Studio (open-source / local):** Install LM Studio on the controlled Mac and select **LM Studio** (the agent starts its local server and loads the model when needed, and an idle model unloads after 30 minutes), confirm the base URL (default `http://127.0.0.1:1234/v1`, also works with other OpenAI-compatible servers), and pick or enter a vision + tool-use model such as `qwen4-35b-a3b` or `gemma-4-26b-a4b-it-qat`. No API key is required for a local server. Click **Save & Push**.
 
 ### 4. Build the iOS Companion App
 ```zsh

@@ -639,6 +639,19 @@ final class GeminiNeonAgent: ObservableObject {
             }
         }
 
+        if provider == .lmStudio {
+            appendLog(kind: .info, title: "Preparing \(model)", detail: "Loading a local model can take a minute.")
+            do {
+                try await LMStudioLauncher.shared.prepare(baseURL: lmStudioBaseURL, apiKey: lmStudioApiKey, model: model)
+            } catch {
+                if Task.isCancelled { return }
+                appendLog(kind: .error, title: "LM Studio is not ready", detail: error.localizedDescription)
+                setTaskState(.error, taskId: taskId)
+                return
+            }
+            if Task.isCancelled { return }
+        }
+
         let promptText = isFollowUp
             ? "Follow-up from user: \(prompt)\n\nInspect the latest screenshot below and continue completing the user's request."
             : "User request: \(prompt)\n\nInspect the current macOS screen below and use the provided tools to complete the user's request. When done, reply with a concise summary."

@@ -568,9 +568,9 @@ final class GhostMacClient: ObservableObject {
             modelsError = "Invalid server URL."
             return
         }
-        req.timeoutInterval = 10
+        req.timeoutInterval = 60 // the agent may need to start LM Studio first
         do {
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse else { return }
             if http.statusCode == 200, let decoded = try? decoder.decode(AvailableModelsResponse.self, from: data) {
                 if decoded.ok {

@@ -229,6 +229,18 @@ struct LMStudioProviderTests {
         #expect(openAI?.map(\.id) == ["qwen4-35b-a3b"])
     }
 
+    @Test func launcherOnlyActsOnThisMac() {
+        #expect(LMStudioLauncher.isThisMac("http://127.0.0.1:1234/v1"))
+        #expect(LMStudioLauncher.isThisMac("localhost:1234"))
+        #expect(!LMStudioLauncher.isThisMac("http://studio.local:1234/v1"))
+        #expect(!LMStudioLauncher.isThisMac("http://127.0.0.1.example.com/v1"))
+    }
+
+    @Test func launcherContextFitsMemory() {
+        #expect(LMStudioLauncher.contextLength(physicalMemory: 32 * 1_073_741_824) == 16_384)
+        #expect(LMStudioLauncher.contextLength(physicalMemory: 64 * 1_073_741_824) == 32_768)
+    }
+
     @Test func coordinateAcceptsNumbersInRange() throws {
         #expect(try GeminiAPIClient.coordinate(["x": 0], "x") == 0)
         #expect(try GeminiAPIClient.coordinate(["x": 749.5], "x") == 749.5)

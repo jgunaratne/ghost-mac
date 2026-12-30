@@ -96,7 +96,7 @@ final class AgentAppController: ObservableObject {
     func refreshLMStudioModels() async {
         isLoadingModels = true
         modelsError = nil
-        let res = await LMStudioAPIClient.listModels(baseURL: lmStudioURLInput, apiKey: lmStudioApiKeyInput)
+        let res = await LMStudioLauncher.shared.listModels(baseURL: lmStudioURLInput, apiKey: lmStudioApiKeyInput)
         isLoadingModels = false
         if res.ok {
             availableModels = res.models

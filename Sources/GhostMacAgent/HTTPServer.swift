@@ -177,7 +177,7 @@ final class GhostMacHTTPServer: @unchecked Sendable {
             let targetURL = requested.isEmpty ? configuredURL : requested
             // Never send the saved key to a server other than the one it was saved for.
             let isConfiguredServer = GhostMacURL.normalizeOpenAIBase(targetURL) == GhostMacURL.normalizeOpenAIBase(configuredURL)
-            let response = await LMStudioAPIClient.listModels(baseURL: targetURL, apiKey: isConfiguredServer ? apiKey : "")
+            let response = await LMStudioLauncher.shared.listModels(baseURL: targetURL, apiKey: isConfiguredServer ? apiKey : "")
             return jsonResponse(status: 200, body: response)
 
         case ("GET", "/memory"):
