@@ -75,6 +75,16 @@ final class RemoteClient: ObservableObject {
             ]
         }
 
+        // This phone is always in the device list, next to the saved Macs.
+        if !loadedProfiles.contains(where: { $0.serverURL == PhoneAgentLink.baseURL }) {
+            loadedProfiles.append(MacProfile(
+                name: "This \(UIDevice.current.model)",
+                serverURL: PhoneAgentLink.baseURL,
+                token: "",
+                provider: .gemini
+            ))
+        }
+
         let savedActiveStr = defaults.string(forKey: "ios.ghostmac.activeProfileId") ?? ""
         let active = loadedProfiles.first(where: { $0.id.uuidString == savedActiveStr }) ?? loadedProfiles[0]
 
@@ -82,7 +92,9 @@ final class RemoteClient: ObservableObject {
         self.activeProfileId = active.id
         self.profileName = active.name
         self.serverURL = active.serverURL
-        self.token = active.token.isEmpty ? (bundled?.token ?? "") : active.token
+        self.token = active.serverURL == PhoneAgentLink.baseURL
+            ? PhoneAgentLink.token()
+            : (active.token.isEmpty ? (bundled?.token ?? "") : active.token)
         let activeProvider = active.provider ?? GhostMacDefaults.defaultProvider
         self.provider = activeProvider
         self.model = active.model
@@ -104,6 +116,14 @@ final class RemoteClient: ObservableObject {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    /// True when the selected device is the phone this app is running on.
+    var isThisPhone: Bool { serverURL == PhoneAgentLink.baseURL }
+
+    func isPhone(_ profile: MacProfile) -> Bool { profile.serverURL == PhoneAgentLink.baseURL }
+
+    /// The on-device helper starts when it's needed, so this phone is ready without a connection.
+    var canSend: Bool { isConnected || isThisPhone }
+
     var activeProfileName: String {
         let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? displayHostName : trimmed
@@ -124,7 +144,7 @@ final class RemoteClient: ObservableObject {
         activeProfileId = target.id
         profileName = target.name
         serverURL = target.serverURL
-        token = target.token
+        token = isPhone(target) ? PhoneAgentLink.token() : target.token
         let targetProvider = target.provider ?? GhostMacDefaults.defaultProvider
         provider = targetProvider
         model = target.model
@@ -185,7 +205,8 @@ final class RemoteClient: ObservableObject {
     }
 
     func deleteProfile(_ id: UUID) {
-        guard profiles.count > 1 else { return }
+        guard let target = profiles.first(where: { $0.id == id }), !isPhone(target),
+              profiles.filter({ !isPhone($0) }).count > 1 else { return }
         profiles.removeAll { $0.id == id }
         persistProfiles()
         if activeProfileId == id, let first = profiles.first {
@@ -260,7 +281,7 @@ final class RemoteClient: ObservableObject {
         if let activeId = activeProfileId, let idx = profiles.firstIndex(where: { $0.id == activeId }) {
             profiles[idx].name = cleanName.isEmpty ? displayHostName : cleanName
             profiles[idx].serverURL = normalized
-            profiles[idx].token = cleanToken
+            profiles[idx].token = isThisPhone ? "" : cleanToken
             profiles[idx].model = cleanModel
             profiles[idx].maxSteps = cleanMaxSteps
             profiles[idx].provider = provider
@@ -311,7 +332,9 @@ final class RemoteClient: ObservableObject {
 
     func startPolling() {
         stopPolling()
-        videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        if !isThisPhone {
+            videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        }
         pollTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
@@ -333,7 +356,9 @@ final class RemoteClient: ObservableObject {
         await fetchHealth()
         if isConnected {
             await fetchStatus()
-            if health?.screenRecordingGranted == true {
+            if isThisPhone {
+                await fetchFallbackScreen()
+            } else if health?.screenRecordingGranted == true {
                 if !videoStream.isStreaming {
                     videoStream.connectIfNeeded(httpBaseURL: normalizedBaseURL, token: token)
                     await fetchFallbackScreen()
@@ -415,7 +440,7 @@ final class RemoteClient: ObservableObject {
     }
 
     func fetchFallbackScreen() async {
-        guard let req = makeRequest(path: "/screen?width=720&quality=0.65") else { return }
+        guard let req = makeRequest(path: "/screen?width=1920&quality=0.85") else { return }
         do {
             let (data, resp) = try await session.data(for: req)
             if let http = resp as? HTTPURLResponse, http.statusCode == 200, let img = UIImage(data: data) {
@@ -431,6 +456,7 @@ final class RemoteClient: ObservableObject {
         isSendingPrompt = true
         feedbackMessage = nil
         defer { isSendingPrompt = false }
+        guard await prepareDevice() else { return }
 
         let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps), provider: provider)
         guard let body = try? JSONEncoder().encode(payload),
@@ -453,6 +479,7 @@ final class RemoteClient: ObservableObject {
         isSendingPrompt = true
         feedbackMessage = nil
         defer { isSendingPrompt = false }
+        guard await prepareDevice() else { return }
 
         let payload = FollowUpRequest(taskId: taskId ?? status?.activeTaskId, message: trimmed, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
         guard let body = try? JSONEncoder().encode(payload),
@@ -599,6 +626,40 @@ final class RemoteClient: ObservableObject {
         }
     }
 
+    /// Starts the helper app if this phone is selected and it isn't running yet.
+    private func prepareDevice() async -> Bool {
+        guard isThisPhone else { return true }
+        guard !PhoneAgentLink.apiKey.isEmpty else {
+            feedbackMessage = "Add your Gemini API key in Settings to use this phone."
+            return false
+        }
+        await fetchHealth()
+        if !isConnected {
+            guard await UIApplication.shared.open(PhoneAgentLink.launchURL) else {
+                feedbackMessage = "GhostMac Helper isn't installed. Install it from a Mac with scripts/install-iphone.sh."
+                return false
+            }
+            // The helper takes the screen for a moment, then hands it back.
+            for _ in 0..<40 where !isConnected {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if UIApplication.shared.applicationState == .active { await fetchHealth() }
+            }
+        }
+        guard isConnected else {
+            feedbackMessage = "GhostMac Helper couldn't start. If this phone has restarted, connect it once to a Mac with Xcode, then try again."
+            return false
+        }
+        await sendPhoneSettings()
+        return true
+    }
+
+    private func sendPhoneSettings() async {
+        let update = ConfigUpdateRequest(model: model, autoApprove: autoApprove, maxSteps: maxSteps)
+        guard let body = try? JSONEncoder().encode(update),
+              let request = makeRequest(path: "/config", method: "POST", body: body) else { return }
+        _ = try? await session.data(for: request)
+    }
+
     func pushRemoteConfig(
         apiKey: String?,
         model: String,
@@ -611,6 +672,14 @@ final class RemoteClient: ObservableObject {
         }
         self.model = model
         saveSettings()
+        if isThisPhone {
+            if let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+                PhoneAgentLink.apiKey = key
+            }
+            if let autoApprove { self.autoApprove = autoApprove }
+            if isConnected { await sendPhoneSettings() }
+            return "Saved on this phone"
+        }
         videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
         let keyToSend = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? apiKey : nil
         let lmKeyToSend = (lmStudioApiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? lmStudioApiKey : nil

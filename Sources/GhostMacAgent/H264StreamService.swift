@@ -87,7 +87,7 @@ final class H264StreamService: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             }
 
             let aspect = Double(display.height) / Double(max(1, display.width))
-            var targetW = min(display.width, 960)
+            var targetW = min(display.width, 1920)
             var targetH = Int((Double(targetW) * aspect).rounded())
             // H.264 requires even dimensions
             targetW = max(160, targetW - (targetW % 2))
@@ -100,7 +100,7 @@ final class H264StreamService: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             cfg.width = targetW
             cfg.height = targetH
             cfg.minimumFrameInterval = CMTime(value: 1, timescale: 20) // 20 fps
-            cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
             cfg.showsCursor = true
             cfg.scalesToFit = true
             cfg.queueDepth = 3
@@ -176,11 +176,12 @@ final class H264StreamService: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         }
 
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: 40))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 3.0))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: 1_800_000))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: 6_000_000))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_Quality, value: NSNumber(value: 0.85))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: 20))
         VTCompressionSessionPrepareToEncodeFrames(session)
 

@@ -422,7 +422,7 @@ final class GhostMacClient: ObservableObject {
     }
 
     func fetchScreenFallback() async {
-        guard let req = makeRequest(path: "/screen?width=720&quality=0.65") else { return }
+        guard let req = makeRequest(path: "/screen?width=1920&quality=0.85") else { return }
         do {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse else { return }
