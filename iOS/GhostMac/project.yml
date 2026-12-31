@@ -20,6 +20,13 @@ targets:
     dependencies:
       - package: GhostMacPkg
         product: GhostMacShared
+    entitlements:
+      path: GhostMac.entitlements
+      properties:
+        # The app's own group stays first so saved credentials keep their place.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.ghostmac.ios
+          - $(AppIdentifierPrefix)com.ghostmac.shared
     settings:
       base:
         PRODUCT_NAME: GhostMac
@@ -40,3 +47,38 @@ targets:
         INFOPLIST_KEY_NSFaceIDUsageDescription: "GhostMac uses Face ID to unlock your saved Keychain credentials."
         INFOPLIST_KEY_NSAppTransportSecurity:
           NSAllowsLocalNetworking: YES
+  # Controls the phone itself. Install it with scripts/install-iphone.sh, which finishes its setup.
+  GhostMacPhoneAgent:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: PhoneAgent
+    dependencies:
+      - target: GhostMaciOS
+      - package: GhostMacPkg
+        product: GhostMacShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ghostmac.phoneagent
+        TEST_TARGET_NAME: GhostMaciOS
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.10"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: PhoneAgent/PhoneAgent-Bridging.h
+schemes:
+  GhostMaciOS:
+    build:
+      targets:
+        GhostMaciOS: all
+    run:
+      config: Debug
+  GhostMacPhoneAgent:
+    build:
+      targets:
+        GhostMaciOS: all
+        GhostMacPhoneAgent: [test]
+    test:
+      targets:
+        - GhostMacPhoneAgent

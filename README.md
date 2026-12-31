@@ -46,6 +46,18 @@ open GhostMaciOS.xcodeproj
 ```
 Select your Apple Developer Team in Xcode and run on your iPhone/iPad. You can also pair instantly by scanning the QR code under **GhostMac (macOS) → Settings → Pair iOS**.
 
+### 5. Control the iPhone itself (optional)
+GhostMac can also do tasks on the phone it runs on. Choose **This iPhone** in the device menu, add a Gemini API key in Settings, and send a task. A second app, **GhostMac Helper**, looks at the screen and taps, types and swipes in any app. No Mac is needed while it works.
+
+```zsh
+DEVELOPMENT_TEAM=ABCDE12345 ./scripts/install-iphone.sh <device-id>   # IDs: xcrun devicectl list devices
+```
+
+- Needs Developer Mode, and a paid or personal Apple developer team. It uses Apple's UI testing system, so it can't go on the App Store.
+- After the phone restarts, connect it once to a Mac with Xcode, or run the script again, to reload Apple's developer services.
+- Opening GhostMac pauses a running task; leaving it resumes the task. Gemini is instructed to ask before sending, buying or deleting, but that depends on the model, so watch what it does.
+- Screenshots of whatever is on the screen are sent to Gemini.
+
 ## Remote Access
 Expose `http://127.0.0.1:7821` on your host Mac over HTTPS/WSS (e.g., via Cloudflare Tunnel `cloudflared`), then set **Server** in GhostMac Settings to `https://your-subdomain.example.com`. All HTTP and WebSocket traffic remains protected by TLS and your bearer token.
 

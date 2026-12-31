@@ -4,6 +4,7 @@
 build/
 iOS/GhostMac/build/
 iOS/GhostMac/*.xcodeproj/
+iOS/GhostMac/GhostMac.entitlements
 DerivedData/
 *.xcuserdata
 *.xcuserstate

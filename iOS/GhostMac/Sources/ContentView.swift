@@ -103,7 +103,9 @@ struct ContentView: View {
                     approvalCard(approval)
                 }
 
-                if showScreenDrawer {
+                if client.isThisPhone {
+                    phoneCard
+                } else if showScreenDrawer {
                     displayCard
                     if interactMode && client.isConnected {
                         manualControlBar
@@ -138,6 +140,8 @@ struct ContentView: View {
                             } label: {
                                 if profile.id == client.activeProfileId {
                                     Label(profile.name, systemImage: "checkmark")
+                                } else if client.isPhone(profile) {
+                                    Label(profile.name, systemImage: "iphone")
                                 } else {
                                     Text(profile.name)
                                 }
@@ -153,7 +157,7 @@ struct ContentView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(client.isConnected ? (isRunning ? Color.blue : Color.green) : Color.red)
+                                .fill(client.canSend ? (isRunning ? Color.blue : Color.green) : Color.red)
                                 .frame(width: 8, height: 8)
                             Text(client.activeProfileName)
                                 .font(.headline)
@@ -164,19 +168,21 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .fixedSize()
-                        .accessibilityLabel("\(client.activeProfileName), \(client.isConnected ? (isRunning ? "running task" : "connected") : "offline")")
-                        .accessibilityHint("Switch between saved Macs or add a new Mac")
+                        .accessibilityLabel("\(client.activeProfileName), \(client.canSend ? (isRunning ? "running task" : "ready") : "offline")")
+                        .accessibilityHint("Switch between this phone and your saved Macs, or add a new Mac")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showScreenDrawer.toggle()
+                if !client.isThisPhone {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showScreenDrawer.toggle()
+                            }
+                        } label: {
+                            Image(systemName: showScreenDrawer ? "rectangle.compress.vertical" : "display")
                         }
-                    } label: {
-                        Image(systemName: showScreenDrawer ? "rectangle.compress.vertical" : "display")
+                        .accessibilityLabel(showScreenDrawer ? "Hide live display" : "Show live display")
                     }
-                    .accessibilityLabel(showScreenDrawer ? "Hide live display" : "Show live display")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -225,19 +231,68 @@ struct ContentView: View {
                 .tint(.red)
                 .controlSize(.small)
 
-                Button {
-                    showScreenDrawer = true
-                    interactMode = true
-                } label: {
-                    Image(systemName: "hand.tap")
+                if !client.isThisPhone {
+                    Button {
+                        showScreenDrawer = true
+                        interactMode = true
+                    } label: {
+                        Image(systemName: "hand.tap")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Take over screen manually")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Take over screen manually")
             }
         }
         .padding(14)
         .ghostGlassCard(cornerRadius: 18, interactive: true, tint: .orange)
+    }
+
+    private var phoneCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if let image = client.fallbackImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 130)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityLabel("The last screen GhostMac saw")
+            } else {
+                Image(systemName: "iphone")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(phoneCardTitle)
+                    .font(.subheadline.weight(.semibold))
+                Text(phoneCardDetail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var phoneCardTitle: String {
+        if client.status?.pendingApproval != nil { return "Waiting for you" }
+        if isRunning { return "Paused while GhostMac is open" }
+        return client.isSendingPrompt ? "Starting…" : "Controls this phone"
+    }
+
+    private var phoneCardDetail: String {
+        if client.status?.pendingApproval != nil {
+            return "If you need to do a step yourself, do it in the other app, then come back and tap Continue."
+        }
+        if isRunning {
+            return "Leave GhostMac to let the task continue, or tap Stop to end it."
+        }
+        return "Send a task and Gemini will tap, type and swipe to do it. Screenshots go to Gemini. Open GhostMac at any time to pause."
     }
 
     private func permissionsBanner(_ h: AgentHealth) -> some View {
@@ -365,7 +420,9 @@ struct ContentView: View {
                 ContentUnavailableView(
                     "Ready for Gemini Neon",
                     systemImage: "sparkles.tv",
-                    description: Text("Speak or type a goal below — your Mac will work on it in the background even if you close this app.")
+                    description: Text(client.isThisPhone
+                        ? "Speak or type a goal below, then leave the screen alone while Gemini works."
+                        : "Speak or type a goal below — your Mac will work on it in the background even if you close this app.")
                 )
             }
         }
@@ -424,7 +481,13 @@ struct ContentView: View {
     private var schedulesTab: some View {
         NavigationStack {
             Group {
-                if let schedules = client.status?.schedules, !schedules.isEmpty {
+                if client.isThisPhone {
+                    ContentUnavailableView(
+                        "Not Available on This Phone",
+                        systemImage: "clock.arrow.2.circlepath",
+                        description: Text("Schedules run on your Macs. Choose a Mac to see or add them.")
+                    )
+                } else if let schedules = client.status?.schedules, !schedules.isEmpty {
                     List {
                         ForEach(schedules) { sched in
                             HStack(alignment: .top, spacing: 10) {
@@ -484,6 +547,7 @@ struct ContentView: View {
                         Image(systemName: "plus")
                     }
                     .accessibilityLabel("Add scheduled task")
+                    .disabled(client.isThisPhone)
                 }
             }
             .sheet(isPresented: $showNewSchedule) {
@@ -760,7 +824,7 @@ struct ContentView: View {
                         .frame(width: 44, height: 44)
                         .ghostSolidControl(in: Circle(), fill: speech.isRecording ? GhostMacTheme.destructive : nil)
                 }
-                .disabled(!client.isConnected)
+                .disabled(!client.canSend)
                 .accessibilityLabel(speech.isRecording ? "Stop voice dictation" : "Start voice dictation")
 
                 HStack(alignment: .bottom, spacing: 6) {
@@ -770,7 +834,7 @@ struct ContentView: View {
                         .lineLimit(1...6)
                         .padding(.vertical, 8)
                         .submitLabel(.send)
-                        .disabled(!client.isConnected || client.isSendingPrompt)
+                        .disabled(!client.canSend || client.isSendingPrompt)
                         .onSubmit { submitPrompt(newTask: false) }
 
                     if !isRunning && activeTask != nil {
@@ -782,7 +846,7 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(height: 44)
                         }
-                        .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                        .disabled(!client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                         .accessibilityLabel("Start as a new task")
                     }
                 }
@@ -807,9 +871,9 @@ struct ContentView: View {
                         Image(systemName: "arrow.up")
                             .font(.body.weight(.bold))
                             .frame(width: 44, height: 44)
-                            .ghostSolidControl(in: Circle(), fill: (!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt) ? nil : GhostMacTheme.primaryAction)
+                            .ghostSolidControl(in: Circle(), fill: (!client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt) ? nil : GhostMacTheme.primaryAction)
                     }
-                    .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                    .disabled(!client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                     .accessibilityLabel("Send prompt")
                 }
             }
@@ -821,7 +885,7 @@ struct ContentView: View {
     private var settingsSheet: some View {
         NavigationStack {
             Form {
-                Section("Saved Macs") {
+                Section("Devices") {
                     ForEach(client.profiles) { profile in
                         Button {
                             client.selectProfile(profile.id)
@@ -830,7 +894,7 @@ struct ContentView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(profile.name)
                                         .foregroundStyle(.primary)
-                                    Text(profile.serverURL)
+                                    Text(client.isPhone(profile) ? "Controlled by Gemini on this device" : profile.serverURL)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
@@ -862,32 +926,36 @@ struct ContentView: View {
                     }
                 }
 
-                Section("Selected Mac Connection") {
-                    TextField("Name (e.g. Work Mac, Home Mac)", text: $client.profileName)
-                    TextField("http://studio.local:7821 or https://...", text: $client.serverURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Shared Bearer Token", text: $client.token)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                if !client.isThisPhone {
+                    Section("Selected Mac Connection") {
+                        TextField("Name (e.g. Work Mac, Home Mac)", text: $client.profileName)
+                        TextField("http://studio.local:7821 or https://...", text: $client.serverURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Shared Bearer Token", text: $client.token)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                 }
 
                 Section {
-                    Picker("Provider", selection: Binding(
-                        get: { client.provider },
-                        set: { newProvider in
-                            client.setProvider(newProvider)
-                            if newProvider == .lmStudio {
-                                Task { await client.fetchLMStudioModels() }
+                    if !client.isThisPhone {
+                        Picker("Provider", selection: Binding(
+                            get: { client.provider },
+                            set: { newProvider in
+                                client.setProvider(newProvider)
+                                if newProvider == .lmStudio {
+                                    Task { await client.fetchLMStudioModels() }
+                                }
+                            }
+                        )) {
+                            ForEach(ModelProvider.allCases) { provider in
+                                Text(provider.displayName).tag(provider)
                             }
                         }
-                    )) {
-                        ForEach(ModelProvider.allCases) { provider in
-                            Text(provider.displayName).tag(provider)
-                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
 
                     if client.provider == .lmStudio {
                         TextField(GhostMacDefaults.defaultLMStudioBaseURL, text: $client.lmStudioBaseURL)
@@ -946,7 +1014,7 @@ struct ContentView: View {
                             }
                     }
                     if client.provider == .gemini {
-                        SecureField(client.health?.hasApiKey == true ? "•••••••• (configured)" : "Gemini API Key", text: $apiKeyDraft)
+                        SecureField(hasGeminiKey ? "•••••••• (configured)" : "Gemini API Key", text: $apiKeyDraft)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     } else {
@@ -1045,6 +1113,10 @@ struct ContentView: View {
     }
 
     // MARK: - Helpers
+
+    private var hasGeminiKey: Bool {
+        client.isThisPhone ? !PhoneAgentLink.apiKey.isEmpty : client.health?.hasApiKey == true
+    }
 
     private func handleTap(location: CGPoint, size: CGSize) {
         let dw = client.health?.displayWidth ?? 1440
