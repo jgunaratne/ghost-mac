@@ -40,6 +40,19 @@ buddy "Add :CFBundleURLTypes:0:CFBundleURLName string com.ghostmac.helper"
 buddy "Add :CFBundleURLTypes:0:CFBundleURLSchemes array"
 buddy "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ghostmac-helper"
 
+ICON_PLIST="$OUT/helper-icon.plist"
+xcrun actool "$ROOT/iOS/GhostMac/HelperAssets.xcassets" \
+    --compile "$HELPER" \
+    --platform iphoneos \
+    --minimum-deployment-target 17.0 \
+    --app-icon AppIcon \
+    --output-partial-info-plist "$ICON_PLIST" \
+    --target-device iphone --target-device ipad \
+    --compress-pngs >/dev/null
+buddy "Delete :CFBundleIcons" 2>/dev/null || true
+buddy "Delete :CFBundleIcons~ipad" 2>/dev/null || true
+buddy "Merge $ICON_PLIST"
+
 # Let the helper read the token and Gemini key that GhostMac shares through the keychain.
 ENTITLEMENTS="$OUT/helper.entitlements"
 codesign -d --entitlements - --xml "$HELPER" 2>/dev/null > "$ENTITLEMENTS"

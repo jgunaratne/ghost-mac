@@ -12,6 +12,7 @@ final class PhoneAgent {
 
     let device = PhoneDevice()
     private(set) var lastScreenshot: Data?
+    private(set) var shouldExit = false
 
     private var settings = Settings()
     private var state: AgentRunState = .idle
@@ -23,6 +24,8 @@ final class PhoneAgent {
     private var approval: CheckedContinuation<(approved: Bool, note: String?), Never>?
     private var histories: [UUID: [[String: Any]]] = [:]
     private var run: Task<Void, Never>?
+    private var awaitingStatusPickup = false
+    private var exitTask: Task<Void, Never>?
 
     private let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
 
@@ -56,7 +59,11 @@ final class PhoneAgent {
     }
 
     func status() -> AgentStatusResponse {
-        AgentStatusResponse(
+        if awaitingStatusPickup, state != .running, state != .awaitingApproval {
+            awaitingStatusPickup = false
+            scheduleExit(after: 0.8)
+        }
+        return AgentStatusResponse(
             state: state, model: settings.model, currentPrompt: activeTask?.title, stepCount: stepCount, maxSteps: maxSteps,
             lastSummary: activeTask?.lastSummary, logs: activeTask?.logs ?? [], activeTaskId: activeTaskID,
             pendingApproval: pendingApproval, tasks: tasks, provider: .gemini
@@ -77,6 +84,7 @@ final class PhoneAgent {
         guard !key.isEmpty else { return SimpleResponse(ok: false, message: "Add your Gemini API key in Settings first.") }
 
         cancelRun()
+        cancelExit()
         if let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty { settings.model = model }
         maxSteps = GhostMacDefaults.clampMaxSteps(limit ?? settings.maxSteps)
         stepCount = 0
@@ -347,6 +355,23 @@ final class PhoneAgent {
         update(id) { task in
             task.state = newState
             if let summary { task.lastSummary = summary }
+        }
+        awaitingStatusPickup = true
+        scheduleExit(after: 6.0)
+    }
+
+    private func cancelExit() {
+        awaitingStatusPickup = false
+        exitTask?.cancel()
+        exitTask = nil
+    }
+
+    private func scheduleExit(after seconds: Double) {
+        exitTask?.cancel()
+        exitTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.state != .running, self.state != .awaitingApproval else { return }
+            self.shouldExit = true
         }
     }
 

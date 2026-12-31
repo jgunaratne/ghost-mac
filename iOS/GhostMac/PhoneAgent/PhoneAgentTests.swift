@@ -14,8 +14,17 @@ final class PhoneAgentTests: XCTestCase {
         try server.start()
         // GhostMac opened this helper; hand the screen straight back to it.
         agent.device.showGhostMac()
-        while true {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
+        while !agent.shouldExit {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+        }
+        server.stop()
+    }
+
+    override class func tearDown() {
+        super.tearDown()
+        // Ensure a standalone runner exits after XCTest teardown so iOS clears "Automation Running".
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) {
+            exit(0)
         }
     }
 
