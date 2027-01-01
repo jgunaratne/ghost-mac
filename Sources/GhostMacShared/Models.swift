@@ -24,6 +24,8 @@ public enum ModelProvider: String, Codable, Sendable, CaseIterable, Identifiable
 public enum GhostMacDefaults {
     public static let defaultHost = "studio.local"
     public static let defaultPort: Int = 7821
+    public static let localAgentBaseURL = "http://127.0.0.1:\(defaultPort)"
+    public static let localAgentBundleID = "com.ghostmac.agent"
     public static let defaultProvider: ModelProvider = .gemini
     public static let defaultModel = "gemini-4-neon"
     public static let defaultLMStudioModel = "qwen4-35b-a3b"

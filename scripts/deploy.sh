@@ -140,6 +140,18 @@ cat > "$HOME/Library/LaunchAgents/com.ghostmac.controller.plist" <<EOF
 EOF
 
 if [[ "$LOCAL_ONLY" == 1 ]]; then
+    echo "==> Installing GhostMacAgent.app locally (for 'This Mac')..."
+    AGENT_PLIST="$HOME/Library/LaunchAgents/com.ghostmac.agent.plist"
+    if [[ -f "$AGENT_PLIST" ]]; then
+        launchctl bootout "gui/$UID_LOCAL/com.ghostmac.agent" 2>/dev/null || true
+    fi
+    pkill -x GhostMacAgent 2>/dev/null || true
+    rm -rf /Applications/GhostMacAgent.app
+    cp -R "$BUILD_DIR/GhostMacAgent.app" /Applications/GhostMacAgent.app
+    if [[ -f "$AGENT_PLIST" ]]; then
+        launchctl bootstrap "gui/$UID_LOCAL" "$AGENT_PLIST"
+    fi
+
     echo "==> Starting GhostMac.app locally via launchd..."
     launchctl bootstrap "gui/$UID_LOCAL" "$HOME/Library/LaunchAgents/com.ghostmac.controller.plist"
     echo "==> Done! Updated this Mac only."

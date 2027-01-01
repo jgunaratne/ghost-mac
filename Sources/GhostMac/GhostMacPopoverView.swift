@@ -10,6 +10,7 @@ struct GhostMacPopoverView: View {
     var onOpenQuickFill: (() -> Void)? = nil
     var onOpenExpandedViewer: (() -> Void)? = nil
     var onFocusDisplay: (() -> Void)? = nil
+    var onClosePopover: (() -> Void)? = nil
     @Environment(\.openWindow) private var openWindow
     @State private var promptText = ""
     @State private var showActivity = true
@@ -45,6 +46,9 @@ struct GhostMacPopoverView: View {
             }
         }
         .onChange(of: showActivity) { _, _ in
+            invalidatePopoverShadow()
+        }
+        .onChange(of: client.isThisMac) { _, _ in
             invalidatePopoverShadow()
         }
     }
@@ -85,7 +89,9 @@ struct GhostMacPopoverView: View {
                     .fill(statusColor.opacity(0.18))
                     .overlay(Circle().stroke(statusColor.opacity(0.35), lineWidth: 1))
                     .frame(width: 28, height: 28)
-                Image(systemName: client.isConnected ? (isRunning ? "sparkles" : "desktopcomputer") : "wifi.slash")
+                Image(systemName: client.isThisMac
+                      ? (isRunning ? "sparkles" : "laptopcomputer")
+                      : (client.isConnected ? (isRunning ? "sparkles" : "desktopcomputer") : "wifi.slash"))
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(statusColor)
             }
@@ -99,6 +105,8 @@ struct GhostMacPopoverView: View {
                         } label: {
                             if profile.id == client.activeProfileId {
                                 Label(profile.name, systemImage: "checkmark")
+                            } else if client.isThisMac(profile) {
+                                Label(profile.name, systemImage: "laptopcomputer")
                             } else {
                                 Text(profile.name)
                             }
@@ -153,12 +161,14 @@ struct GhostMacPopoverView: View {
                     openQuickFillWindow()
                 }
 
-                toolbarIconButton(systemName: "arrow.up.left.and.arrow.down.right", help: "Expand to full screen") {
-                    if let onOpenExpandedViewer {
-                        onOpenExpandedViewer()
-                    } else {
-                        NSApp.activate(ignoringOtherApps: true)
-                        openWindow(id: "expanded-viewer")
+                if !client.isThisMac {
+                    toolbarIconButton(systemName: "arrow.up.left.and.arrow.down.right", help: "Expand to full screen") {
+                        if let onOpenExpandedViewer {
+                            onOpenExpandedViewer()
+                        } else {
+                            NSApp.activate(ignoringOtherApps: true)
+                            openWindow(id: "expanded-viewer")
+                        }
                     }
                 }
 
@@ -192,7 +202,7 @@ struct GhostMacPopoverView: View {
     }
 
     private var statusColor: Color {
-        guard client.isConnected else { return GhostMacTheme.destructiveForeground }
+        guard client.canSend else { return GhostMacTheme.destructiveForeground }
         if client.needsAttention { return GhostMacTheme.warningForeground }
         if let h = client.health, (h.needsApiKey || !h.screenRecordingGranted || !h.accessibilityGranted) {
             return GhostMacTheme.warningForeground
@@ -201,6 +211,23 @@ struct GhostMacPopoverView: View {
     }
 
     private var headerSubtitle: String {
+        if client.isThisMac {
+            if client.isStartingLocalAgent {
+                return "Starting local agent…"
+            }
+            if !client.isConnected {
+                return client.canLaunchLocalAgent ? "Ready • starts on demand" : (client.connectionError ?? "Agent not installed")
+            }
+            if client.needsAttention {
+                return "Approval needed"
+            }
+            if isRunning {
+                let step = client.status?.stepCount ?? client.health?.stepCount ?? 0
+                let maxS = client.status?.maxSteps ?? client.maxSteps
+                return "Running • Step \(step) of \(maxS)"
+            }
+            return "Local • Ready"
+        }
         if !client.isConnected {
             return client.connectionError ?? "Offline"
         }
@@ -221,13 +248,17 @@ struct GhostMacPopoverView: View {
 
     private var mainView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            miniDisplayView
+            if client.isThisMac {
+                thisMacCard
+            } else {
+                miniDisplayView
+            }
 
             if let approval = client.status?.pendingApproval {
                 approvalBanner(approval)
             }
 
-            if interactMode && client.isConnected {
+            if !client.isThisMac && interactMode && client.isConnected {
                 manualControlBar
             }
 
@@ -340,6 +371,67 @@ struct GhostMacPopoverView: View {
             }
             .padding(.top, 2)
         }
+    }
+
+    private var thisMacCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: isRunning ? "sparkles.tv.fill" : "laptopcomputer")
+                .font(.title)
+                .foregroundStyle(isRunning ? GhostMacTheme.primaryForeground : .secondary)
+                .frame(width: 34, height: 34)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(thisMacCardTitle)
+                    .font(.subheadline.weight(.semibold))
+                Text(thisMacCardDetail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            if client.isStartingLocalAgent {
+                ProgressView()
+                    .controlSize(.small)
+            } else if !client.isConnected && client.canLaunchLocalAgent {
+                Button("Start") {
+                    Task { _ = await client.ensureLocalAgentRunning() }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.05))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var thisMacCardTitle: String {
+        if client.status?.pendingApproval != nil { return "Waiting for you" }
+        if client.isStartingLocalAgent { return "Starting local agent…" }
+        if isRunning { return "Controlling this Mac" }
+        if client.isConnected { return "Controls this Mac" }
+        return client.canLaunchLocalAgent ? "Ready to control this Mac" : "GhostMacAgent not installed"
+    }
+
+    private var thisMacCardDetail: String {
+        if client.status?.pendingApproval != nil {
+            return "Review the request below to approve or deny the next step."
+        }
+        if !client.isConnected && !client.canLaunchLocalAgent {
+            return "Run scripts/deploy.sh --local-only to install GhostMacAgent.app on this Mac."
+        }
+        if isRunning {
+            return "Use Stop above or click the GhostMac menu bar icon at any time to stop."
+        }
+        let providerName = client.provider == .gemini ? "Gemini" : "LM Studio"
+        return "This popover closes when a task starts so \(providerName) can see and control your screen. Screenshots go to \(providerName)."
     }
 
     private var miniDisplayView: some View {
@@ -487,7 +579,7 @@ struct GhostMacPopoverView: View {
             .lineLimit(1...6)
             .padding(.vertical, 4)
             .frame(minHeight: 26)
-            .disabled(!client.isConnected || client.isSendingPrompt)
+            .disabled(!client.canSend || client.isSendingPrompt)
             .accessibilityLabel(client.status?.activeTaskId != nil ? "Follow-up prompt for Gemini Neon" : "Prompt for Gemini Neon")
             .onSubmit {
                 submitPrompt(newTask: false)
@@ -517,7 +609,7 @@ struct GhostMacPopoverView: View {
                             .frame(width: 26, height: 26)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                    .disabled(!client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                     .help("Start as a new task")
                     .accessibilityLabel("Start as a new task")
                 }
@@ -525,7 +617,7 @@ struct GhostMacPopoverView: View {
                 Button {
                     submitPrompt(newTask: false)
                 } label: {
-                    let isDisabled = !client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt
+                    let isDisabled = !client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt
                     Image(systemName: "arrow.up")
                         .font(.callout.weight(.bold))
                         .foregroundStyle(isDisabled ? Color.primary.opacity(0.45) : .white)
@@ -534,7 +626,7 @@ struct GhostMacPopoverView: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!client.isConnected || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
+                .disabled(!client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
                 .help("Send prompt")
                 .accessibilityLabel("Send prompt")
             }
@@ -799,10 +891,14 @@ struct GhostMacPopoverView: View {
         guard !text.isEmpty else { return }
         promptText = ""
         Task {
+            let started: Bool
             if !newTask && client.status?.activeTaskId != nil {
-                await client.sendFollowUp(text)
+                started = await client.sendFollowUp(text)
             } else {
-                await client.sendPrompt(text)
+                started = await client.sendPrompt(text)
+            }
+            if started && client.isThisMac {
+                onClosePopover?()
             }
         }
     }
@@ -836,6 +932,15 @@ struct GhostMacPopoverView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.primary.opacity(0.84))
                         }
+                        Spacer(minLength: 0)
+                        if client.isThisMac {
+                            Button("Open") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .controlSize(.small)
+                        }
                     }
                 }
                 if !h.accessibilityGranted {
@@ -854,6 +959,15 @@ struct GhostMacPopoverView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.primary.opacity(0.84))
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        if client.isThisMac {
+                            Button("Open") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .controlSize(.small)
                         }
                     }
                 }

@@ -43,7 +43,7 @@ struct GhostMacSettingsView: View {
                     }
                     .controlSize(.regular)
 
-                    if client.profiles.count > 1, let activeId = client.activeProfileId {
+                    if client.profiles.count > 1, !client.isThisMac, let activeId = client.activeProfileId {
                         Button(role: .destructive) {
                             client.deleteProfile(activeId)
                         } label: {
@@ -91,23 +91,25 @@ struct GhostMacSettingsView: View {
                             .textFieldStyle(.roundedBorder)
                             .accessibilityLabel("Mac display name")
                     }
-                    GridRow {
-                        Text("Server")
-                            .font(.footnote)
-                            .foregroundStyle(.primary.opacity(0.85))
-                            .frame(width: 68, alignment: .trailing)
-                        TextField("http://your-mac.local:7821 or https://...", text: $client.serverURL)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Server URL")
-                    }
-                    GridRow {
-                        Text("Token")
-                            .font(.footnote)
-                            .foregroundStyle(.primary.opacity(0.85))
-                            .frame(width: 68, alignment: .trailing)
-                        SecureField("Shared bearer token", text: $client.token)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Shared bearer token")
+                    if !client.isThisMac {
+                        GridRow {
+                            Text("Server")
+                                .font(.footnote)
+                                .foregroundStyle(.primary.opacity(0.85))
+                                .frame(width: 68, alignment: .trailing)
+                            TextField("http://your-mac.local:7821 or https://...", text: $client.serverURL)
+                                .textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("Server URL")
+                        }
+                        GridRow {
+                            Text("Token")
+                                .font(.footnote)
+                                .foregroundStyle(.primary.opacity(0.85))
+                                .frame(width: 68, alignment: .trailing)
+                            SecureField("Shared bearer token", text: $client.token)
+                                .textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("Shared bearer token")
+                        }
                     }
                     GridRow {
                         Text("Provider")
@@ -322,7 +324,7 @@ struct GhostMacSettingsView: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button(isSaving ? "Saving…" : "Save & Push") {
+                Button(isSaving ? "Saving…" : (client.isThisMac ? "Save" : "Save & Push")) {
                     Task {
                         isSaving = true
                         let parsedSteps = Int(maxStepsDraft.trimmingCharacters(in: .whitespacesAndNewlines))

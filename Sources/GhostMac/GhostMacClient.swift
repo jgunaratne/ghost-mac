@@ -2,6 +2,7 @@ import AppKit
 import CoreImage.CIFilterBuiltins
 import Foundation
 import GhostMacShared
+import Security
 import UserNotifications
 
 @MainActor
@@ -25,6 +26,7 @@ final class GhostMacClient: ObservableObject {
     private var lmStudioModel: String
 
     @Published var isConnected = false
+    @Published var isStartingLocalAgent = false
     @Published var health: AgentHealth?
     @Published var status: AgentStatusResponse?
     @Published var screenImage: NSImage?
@@ -74,6 +76,15 @@ final class GhostMacClient: ObservableObject {
             ]
         }
 
+        // This Mac is always available in the device list alongside saved remote Macs.
+        if !loadedProfiles.contains(where: { Self.isLocalServerURL($0.serverURL) }) {
+            loadedProfiles.append(MacProfile(
+                name: "This Mac",
+                serverURL: GhostMacDefaults.localAgentBaseURL,
+                token: ""
+            ))
+        }
+
         let savedActiveStr = defaults.string(forKey: "ghostmac.activeProfileId") ?? ""
         let active = loadedProfiles.first(where: { $0.id.uuidString == savedActiveStr }) ?? loadedProfiles[0]
 
@@ -81,7 +92,9 @@ final class GhostMacClient: ObservableObject {
         self.activeProfileId = active.id
         self.profileName = active.name
         self.serverURL = active.serverURL
-        self.token = active.token.isEmpty ? fileToken : active.token
+        self.token = Self.isLocalServerURL(active.serverURL)
+            ? fileToken
+            : (active.token.isEmpty ? fileToken : active.token)
         let activeProvider = active.provider ?? GhostMacDefaults.defaultProvider
         self.provider = activeProvider
         self.model = active.model
@@ -104,6 +117,90 @@ final class GhostMacClient: ObservableObject {
         startBackgroundWatcher()
     }
 
+    /// True when a server URL points to the local GhostMacAgent on this Mac.
+    nonisolated static func isLocalServerURL(_ raw: String) -> Bool {
+        let normalized = GhostMacURL.normalizeHTTPBase(raw).lowercased()
+        let port = GhostMacDefaults.defaultPort
+        return normalized == "http://127.0.0.1:\(port)" || normalized == "http://localhost:\(port)"
+    }
+
+    var isThisMac: Bool { Self.isLocalServerURL(serverURL) }
+
+    func isThisMac(_ profile: MacProfile) -> Bool { Self.isLocalServerURL(profile.serverURL) }
+
+    func localAgentAppURL() -> URL? {
+        let candidates = [
+            Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("GhostMacAgent.app"),
+            URL(fileURLWithPath: "/Applications/GhostMacAgent.app")
+        ]
+        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    var canLaunchLocalAgent: Bool { localAgentAppURL() != nil }
+
+    /// For This Mac, the local agent is launched on demand if installed.
+    var canSend: Bool { isConnected || (isThisMac && canLaunchLocalAgent) }
+
+    /// Ensures the local GhostMacAgent.app is running and reachable when This Mac is selected.
+    func ensureLocalAgentRunning() async -> Bool {
+        guard isThisMac else { return isConnected }
+        let fileToken = TokenStore.loadToken()
+        if !fileToken.isEmpty {
+            token = fileToken
+        }
+        await fetchHealth()
+        if isConnected { return true }
+
+        if token.isEmpty {
+            var bytes = [UInt8](repeating: 0, count: 24)
+            _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+            let generated = bytes.map { String(format: "%02x", $0) }.joined()
+            TokenStore.saveToken(generated)
+            token = generated
+        }
+
+        if isStartingLocalAgent {
+            for _ in 0..<20 where isStartingLocalAgent && !isConnected {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+            return isConnected
+        }
+
+        let alreadyRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: GhostMacDefaults.localAgentBundleID).isEmpty
+        if !alreadyRunning {
+            guard let appURL = localAgentAppURL() else {
+                connectionError = "GhostMacAgent.app is not installed. Run scripts/deploy.sh --local-only."
+                return false
+            }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            isStartingLocalAgent = true
+            defer { isStartingLocalAgent = false }
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+            } catch {
+                connectionError = "Could not launch GhostMacAgent: \(error.localizedDescription)"
+                return false
+            }
+            for _ in 0..<15 where !isConnected {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                await fetchHealth()
+            }
+        } else {
+            isStartingLocalAgent = true
+            defer { isStartingLocalAgent = false }
+            for _ in 0..<10 where !isConnected {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                await fetchHealth()
+            }
+        }
+
+        if !isConnected && connectionError == nil {
+            connectionError = "Could not reach GhostMacAgent on this Mac."
+        }
+        return isConnected
+    }
+
     var activeProfileName: String {
         let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? displayHostName : trimmed
@@ -124,7 +221,7 @@ final class GhostMacClient: ObservableObject {
         activeProfileId = target.id
         profileName = target.name
         serverURL = target.serverURL
-        token = target.token
+        token = isThisMac(target) ? TokenStore.loadToken() : target.token
         let targetProvider = target.provider ?? GhostMacDefaults.defaultProvider
         provider = targetProvider
         model = target.model
@@ -151,9 +248,17 @@ final class GhostMacClient: ObservableObject {
         lastObservedState = .idle
 
         if activeViewers > 0 {
-            videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+            if isThisMac {
+                videoStream.disconnect()
+            } else {
+                videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+            }
         }
-        Task { await refreshAll() }
+        if isThisMac {
+            Task { _ = await ensureLocalAgentRunning() }
+        } else {
+            Task { await refreshAll() }
+        }
     }
 
     func addNewProfile(
@@ -187,7 +292,7 @@ final class GhostMacClient: ObservableObject {
     }
 
     func deleteProfile(_ id: UUID) {
-        guard profiles.count > 1 else { return }
+        guard let target = profiles.first(where: { $0.id == id }), !isThisMac(target), profiles.count > 1 else { return }
         profiles.removeAll { $0.id == id }
         persistProfiles()
         if activeProfileId == id, let first = profiles.first {
@@ -287,9 +392,10 @@ final class GhostMacClient: ObservableObject {
         let cleanMaxSteps = GhostMacDefaults.clampMaxSteps(maxSteps)
         maxSteps = cleanMaxSteps
         if let activeId = activeProfileId, let idx = profiles.firstIndex(where: { $0.id == activeId }) {
-            profiles[idx].name = cleanName.isEmpty ? displayHostName : cleanName
-            profiles[idx].serverURL = normalized
-            profiles[idx].token = cleanToken
+            let local = isThisMac
+            profiles[idx].name = cleanName.isEmpty ? (local ? "This Mac" : displayHostName) : cleanName
+            profiles[idx].serverURL = local ? GhostMacDefaults.localAgentBaseURL : normalized
+            profiles[idx].token = local ? "" : cleanToken
             profiles[idx].model = cleanModel
             profiles[idx].maxSteps = cleanMaxSteps
             profiles[idx].provider = provider
@@ -305,6 +411,9 @@ final class GhostMacClient: ObservableObject {
         if pollTask == nil {
             startPolling()
         }
+        if isThisMac && !isConnected && !isStartingLocalAgent && canLaunchLocalAgent {
+            Task { _ = await ensureLocalAgentRunning() }
+        }
     }
 
     func endViewing() {
@@ -316,7 +425,9 @@ final class GhostMacClient: ObservableObject {
 
     func startPolling() {
         stopPolling()
-        videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        if !isThisMac {
+            videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        }
         pollTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
@@ -338,13 +449,15 @@ final class GhostMacClient: ObservableObject {
         await fetchHealth()
         if isConnected {
             await fetchStatus()
-            if health?.screenRecordingGranted == true {
-                if !videoStream.isStreaming {
-                    videoStream.connectIfNeeded(httpBaseURL: normalizedBaseURL, token: token)
-                    await fetchScreenFallback()
+            if !isThisMac {
+                if health?.screenRecordingGranted == true {
+                    if !videoStream.isStreaming {
+                        videoStream.connectIfNeeded(httpBaseURL: normalizedBaseURL, token: token)
+                        await fetchScreenFallback()
+                    }
+                } else {
+                    screenError = "Screen Recording permission not granted on \(displayHostName)."
                 }
-            } else {
-                screenError = "Screen Recording permission not granted on \(displayHostName)."
             }
         }
     }
@@ -438,47 +551,71 @@ final class GhostMacClient: ObservableObject {
         }
     }
 
-    func sendPrompt(_ prompt: String) async {
+    @discardableResult
+    func sendPrompt(_ prompt: String) async -> Bool {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         isSendingPrompt = true
         feedbackMessage = nil
         defer { isSendingPrompt = false }
+
+        if isThisMac, !(await ensureLocalAgentRunning()) {
+            feedbackMessage = connectionError ?? "Could not start GhostMacAgent on this Mac."
+            return false
+        }
 
         let payload = PromptRequest(prompt: trimmed, model: model, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps), provider: provider)
         guard let body = try? JSONEncoder().encode(payload),
-              let req = makeRequest(path: "/prompt", method: "POST", body: body) else { return }
+              let req = makeRequest(path: "/prompt", method: "POST", body: body) else { return false }
 
         do {
             let (data, _) = try await session.data(for: req)
+            let ok: Bool
             if let res = try? decoder.decode(SimpleResponse.self, from: data) {
                 feedbackMessage = res.ok ? nil : res.message
+                ok = res.ok
+            } else {
+                ok = true
             }
             await refreshAll()
+            return ok
         } catch {
             feedbackMessage = "Failed to send prompt: \(error.localizedDescription)"
+            return false
         }
     }
 
-    func sendFollowUp(_ message: String, taskId: UUID? = nil) async {
+    @discardableResult
+    func sendFollowUp(_ message: String, taskId: UUID? = nil) async -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         isSendingPrompt = true
         feedbackMessage = nil
         defer { isSendingPrompt = false }
 
+        if isThisMac, !(await ensureLocalAgentRunning()) {
+            feedbackMessage = connectionError ?? "Could not start GhostMacAgent on this Mac."
+            return false
+        }
+
         let payload = FollowUpRequest(taskId: taskId ?? status?.activeTaskId, message: trimmed, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
         guard let body = try? JSONEncoder().encode(payload),
-              let req = makeRequest(path: "/followup", method: "POST", body: body) else { return }
+              let req = makeRequest(path: "/followup", method: "POST", body: body) else { return false }
 
         do {
             let (data, _) = try await session.data(for: req)
+            let ok: Bool
             if let res = try? decoder.decode(SimpleResponse.self, from: data) {
                 feedbackMessage = res.ok ? nil : res.message
+                ok = res.ok
+            } else {
+                ok = true
             }
             await refreshAll()
+            return ok
         } catch {
             feedbackMessage = "Failed to send follow-up: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -604,7 +741,14 @@ final class GhostMacClient: ObservableObject {
         }
         self.model = model
         saveLocalSettings()
-        videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        if isThisMac {
+            videoStream.disconnect()
+            if !(await ensureLocalAgentRunning()) {
+                return connectionError ?? "Could not start GhostMacAgent on this Mac."
+            }
+        } else {
+            videoStream.connect(httpBaseURL: normalizedBaseURL, token: token)
+        }
         let keyToSend = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? apiKey : nil
         let lmKeyToSend = (lmStudioApiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? lmStudioApiKey : nil
         let payload = ConfigUpdateRequest(
@@ -636,9 +780,12 @@ final class GhostMacClient: ObservableObject {
     }
 
     func pairingQRCodeImage() -> NSImage? {
+        let qrURL = isThisMac
+            ? "http://\(ProcessInfo.processInfo.hostName):\(GhostMacDefaults.defaultPort)"
+            : normalizedBaseURL
         let payload = PairingPayload(
             name: activeProfileName,
-            serverURL: normalizedBaseURL,
+            serverURL: qrURL,
             token: token,
             model: model,
             provider: provider,

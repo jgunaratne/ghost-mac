@@ -44,7 +44,8 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
                 onOpenSettings: { [weak self] in self?.openSettingsWindow() },
                 onOpenQuickFill: { [weak self] in self?.openQuickFillWindow() },
                 onOpenExpandedViewer: { [weak self] in self?.openExpandedViewerWindow() },
-                onFocusDisplay: { [weak self] in self?.focusPopoverDisplay() }
+                onFocusDisplay: { [weak self] in self?.focusPopoverDisplay() },
+                onClosePopover: { [weak self] in self?.popover.performClose(nil) }
             )
         )
         hostingController.sizingOptions = .preferredContentSize
@@ -53,7 +54,11 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         client.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.updateStatusIcon()
+                guard let self else { return }
+                self.updateStatusIcon()
+                if self.client.isThisMac, self.expandedWindow?.isVisible == true {
+                    self.expandedWindow?.close()
+                }
             }
             .store(in: &cancellables)
 
@@ -71,7 +76,7 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             button.image = img
             button.title = " !"
             button.imagePosition = .imageLeading
-        } else if !client.isConnected {
+        } else if !client.canSend {
             let img = NSImage(systemSymbolName: "display.trianglebadge.exclamationmark", accessibilityDescription: "GhostMac: offline")
             img?.isTemplate = true
             button.image = img
@@ -123,7 +128,7 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func shouldForwardInput(for event: NSEvent) -> Bool {
-        guard client.isConnected else { return false }
+        guard client.isConnected, !client.isThisMac else { return false }
         guard let win = event.window ?? NSApp.keyWindow, win.attachedSheet == nil else {
             return false
         }
@@ -248,6 +253,7 @@ final class GhostMacAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     func openExpandedViewerWindow() {
+        guard !client.isThisMac else { return }
         popover.performClose(nil)
         if !expandedIsViewing {
             expandedIsViewing = true
