@@ -39,6 +39,31 @@ enum PhoneGemini {
         return json
     }
 
+    static func summarize(model: String, apiKey: String, prompt: String) async throws -> String {
+        let name = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(name):generateContent") else {
+            throw failure("Invalid Gemini model name.")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "systemInstruction": ["parts": [["text": "You produce concise, accurate summaries of agent conversation history. Preserve concrete facts, names, URLs, and decisions."]]],
+            "contents": [["role": "user", "parts": [["text": prompt]]]],
+            "generationConfig": ["temperature": 0.1, "maxOutputTokens": 1024]
+        ] as [String: Any])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw failure((json["error"] as? [String: Any])?["message"] as? String ?? "Gemini returned HTTP \(http.statusCode).")
+        }
+        let parts = (((json["candidates"] as? [[String: Any]])?.first)?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
+        let text = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw failure("Empty summary response.") }
+        return text
+    }
+
     static func failure(_ message: String) -> NSError {
         NSError(domain: "GhostMacPhoneAgent", code: 3, userInfo: [NSLocalizedDescriptionKey: message])
     }

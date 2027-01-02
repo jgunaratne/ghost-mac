@@ -31,6 +31,10 @@ final class RemoteClient: ObservableObject {
     @Published var connectionError: String?
     @Published var feedbackMessage: String?
     @Published var isSendingPrompt = false
+    @Published var isCompacting = false
+    @Published var selectedTaskId: UUID?
+    @Published var isComposingNewChat = false
+    @Published var selectedTaskDetail: GhostMacTaskRecord?
 
     let videoStream = H264VideoStreamClient()
 
@@ -168,6 +172,10 @@ final class RemoteClient: ObservableObject {
         screenError = nil
         connectionError = nil
         feedbackMessage = nil
+        selectedTaskId = nil
+        isComposingNewChat = false
+        selectedTaskDetail = nil
+        isCompacting = false
         lastNotifiedApprovalId = nil
         lastObservedState = .idle
 
@@ -427,16 +435,139 @@ final class RemoteClient: ObservableObject {
         }
     }
 
+    var displayedTask: GhostMacTaskRecord? {
+        guard !isComposingNewChat else { return nil }
+        let targetId = selectedTaskId ?? status?.activeTaskId
+        if let targetId {
+            if let detail = selectedTaskDetail, detail.id == targetId {
+                return detail
+            }
+            if let found = status?.tasks.first(where: { $0.id == targetId }) {
+                return found
+            }
+        }
+        if let first = status?.tasks.first {
+            if let detail = selectedTaskDetail, detail.id == first.id {
+                return detail
+            }
+            return first
+        }
+        return nil
+    }
+
+    func startNewChat() {
+        isComposingNewChat = true
+        selectedTaskId = nil
+        selectedTaskDetail = nil
+        feedbackMessage = nil
+    }
+
+    func selectTask(_ id: UUID) {
+        isComposingNewChat = false
+        selectedTaskId = id
+        feedbackMessage = nil
+        if let full = status?.tasks.first(where: { $0.id == id && $0.isSummaryOnly != true }) {
+            selectedTaskDetail = full
+        } else if selectedTaskDetail?.id != id {
+            selectedTaskDetail = nil
+        }
+        Task { await fetchTaskDetail(id) }
+    }
+
+    func fetchTaskDetail(_ id: UUID) async {
+        guard let req = makeRequest(path: "/tasks?id=\(id.uuidString)") else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let record = try? decoder.decode(GhostMacTaskRecord.self, from: data) {
+                if !isComposingNewChat && (selectedTaskId == nil || selectedTaskId == id) {
+                    self.selectedTaskDetail = record
+                }
+            }
+        } catch {}
+    }
+
+    func deleteTask(_ id: UUID) async {
+        guard let req = makeRequest(path: "/tasks?id=\(id.uuidString)", method: "DELETE") else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse {
+                if http.statusCode == 404 {
+                    feedbackMessage = "Update the agent on \(activeProfileName) to delete chats."
+                    return
+                }
+                if let res = try? decoder.decode(SimpleResponse.self, from: data), !res.ok {
+                    feedbackMessage = res.message
+                    return
+                }
+            }
+            if selectedTaskId == id { selectedTaskId = nil }
+            if selectedTaskDetail?.id == id { selectedTaskDetail = nil }
+            await fetchStatus()
+        } catch {
+            feedbackMessage = "Failed to delete chat: \(error.localizedDescription)"
+        }
+    }
+
+    func compactTask(_ id: UUID? = nil) async {
+        isCompacting = true
+        feedbackMessage = nil
+        defer { isCompacting = false }
+        let targetId = id ?? displayedTask?.id
+        let payload = TaskCompactRequest(taskId: targetId)
+        guard let body = try? JSONEncoder().encode(payload),
+              var req = makeRequest(path: "/tasks/compact", method: "POST", body: body) else { return }
+        req.timeoutInterval = 180
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 404 {
+                feedbackMessage = "Update the agent on \(activeProfileName) to compact context."
+                return
+            }
+            if let res = try? decoder.decode(SimpleResponse.self, from: data) {
+                feedbackMessage = res.message
+            }
+            await fetchStatus()
+        } catch {
+            feedbackMessage = "Compaction failed: \(error.localizedDescription)"
+        }
+    }
+
     func fetchStatus() async {
-        guard let req = makeRequest(path: "/status") else { return }
+        var path = "/status?compact=1"
+        if !isComposingNewChat, let tid = selectedTaskId ?? status?.activeTaskId {
+            path += "&taskId=\(tid.uuidString)"
+        }
+        guard let req = makeRequest(path: path) else { return }
         do {
             let (data, resp) = try await session.data(for: req)
             if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
                 let decoded = try decoder.decode(AgentStatusResponse.self, from: data)
                 self.status = decoded
+                syncSelectedTask(from: decoded)
                 handleNotifications(for: decoded)
             }
         } catch {}
+    }
+
+    private func syncSelectedTask(from decoded: AgentStatusResponse) {
+        guard !isComposingNewChat else { return }
+        if let selectedId = selectedTaskId, !decoded.tasks.contains(where: { $0.id == selectedId }) {
+            selectedTaskId = nil
+            selectedTaskDetail = nil
+        }
+        let desiredId = selectedTaskId ?? decoded.activeTaskId ?? decoded.tasks.first?.id
+        guard let desiredId else {
+            selectedTaskDetail = nil
+            return
+        }
+        if let sel = decoded.selectedTask, sel.id == desiredId {
+            selectedTaskDetail = sel
+        } else if let full = decoded.tasks.first(where: { $0.id == desiredId && $0.isSummaryOnly != true }) {
+            selectedTaskDetail = full
+        } else if selectedTaskDetail?.id != desiredId {
+            Task { await fetchTaskDetail(desiredId) }
+        }
     }
 
     func fetchFallbackScreen() async {
@@ -464,8 +595,15 @@ final class RemoteClient: ObservableObject {
 
         do {
             let (data, _) = try await session.data(for: req)
+            var ok = true
             if let res = try? decoder.decode(SimpleResponse.self, from: data) {
                 feedbackMessage = res.ok ? nil : res.message
+                ok = res.ok
+            }
+            if ok {
+                isComposingNewChat = false
+                selectedTaskId = nil
+                selectedTaskDetail = nil
             }
             await refreshAll()
         } catch {
@@ -481,14 +619,22 @@ final class RemoteClient: ObservableObject {
         defer { isSendingPrompt = false }
         guard await prepareDevice() else { return }
 
-        let payload = FollowUpRequest(taskId: taskId ?? status?.activeTaskId, message: trimmed, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
+        let payload = FollowUpRequest(taskId: taskId ?? selectedTaskId ?? status?.activeTaskId, message: trimmed, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/followup", method: "POST", body: body) else { return }
 
         do {
             let (data, _) = try await session.data(for: req)
+            var ok = true
             if let res = try? decoder.decode(SimpleResponse.self, from: data) {
                 feedbackMessage = res.ok ? nil : res.message
+                ok = res.ok
+            }
+            if ok {
+                isComposingNewChat = false
+                if let tid = payload.taskId {
+                    selectedTaskId = tid
+                }
             }
             await refreshAll()
         } catch {

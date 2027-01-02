@@ -268,9 +268,16 @@ struct ExpandedViewerWindow: View {
     }
 
     private func submitPrompt() {
+        guard !isRunning else { return }
         let text = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         promptText = ""
-        Task { await client.sendPrompt(text) }
+        Task {
+            if let tid = client.displayedTask?.id {
+                await client.sendFollowUp(text, taskId: tid)
+            } else {
+                await client.sendPrompt(text)
+            }
+        }
     }
 }

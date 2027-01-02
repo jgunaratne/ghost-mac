@@ -47,10 +47,14 @@ final class GeminiNeonAgent: ObservableObject {
     private var activeTask: Task<Void, Never>?
     private var approvalContinuation: CheckedContinuation<(approved: Bool, note: String?), Never>?
     private var taskHistories: [UUID: StoredHistory] = [:]
+    private var detectedContextLengths: [String: Int] = [:]
+    private var dirtyTaskIds: Set<UUID> = []
+    private var pendingSaveTask: Task<Void, Never>?
     private var scheduleTimer: Timer?
 
     private let configFilePath: String
     private let tasksFilePath: String
+    private let chatsDirPath: String
     private let schedulesFilePath: String
 
     private let jsonEncoder: JSONEncoder = {
@@ -67,9 +71,12 @@ final class GeminiNeonAgent: ObservableObject {
 
     init() {
         let dir = GhostMacDefaults.configDirPath
+        let chatsDir = (dir as NSString).appendingPathComponent("chats")
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(atPath: chatsDir, withIntermediateDirectories: true)
         self.configFilePath = (dir as NSString).appendingPathComponent("agent-config.json")
         self.tasksFilePath = (dir as NSString).appendingPathComponent("tasks.json")
+        self.chatsDirPath = chatsDir
         self.schedulesFilePath = (dir as NSString).appendingPathComponent("schedules.json")
         loadConfig()
         loadTasks()
@@ -212,13 +219,34 @@ final class GeminiNeonAgent: ObservableObject {
 
     // MARK: - Persistent Tasks & Schedules
 
+    private func chatFileURL(for id: UUID) -> URL {
+        URL(fileURLWithPath: (chatsDirPath as NSString).appendingPathComponent("\(id.uuidString).json"))
+    }
+
     private func loadTasks() {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: tasksFilePath)),
               var loaded = try? jsonDecoder.decode([GhostMacTaskRecord].self, from: data) else {
             return
         }
-        for i in loaded.indices where loaded[i].state == .running || loaded[i].state == .awaitingApproval {
-            loaded[i].state = .idle
+        let fm = FileManager.default
+        var needsMigrationFlush = false
+        for i in loaded.indices {
+            let fileURL = chatFileURL(for: loaded[i].id)
+            if fm.fileExists(atPath: fileURL.path),
+               let chatData = try? Data(contentsOf: fileURL),
+               var full = try? jsonDecoder.decode(GhostMacTaskRecord.self, from: chatData) {
+                full.isSummaryOnly = false
+                loaded[i] = full
+            } else if loaded[i].isSummaryOnly != true {
+                // Legacy single-file tasks.json record: migrate into per-chat file.
+                loaded[i].isSummaryOnly = false
+                dirtyTaskIds.insert(loaded[i].id)
+                needsMigrationFlush = true
+            }
+            if loaded[i].state == .running || loaded[i].state == .awaitingApproval {
+                loaded[i].state = .idle
+                dirtyTaskIds.insert(loaded[i].id)
+            }
         }
         self.tasks = loaded
         if let latest = loaded.first {
@@ -227,11 +255,52 @@ final class GeminiNeonAgent: ObservableObject {
             self.lastSummary = latest.lastSummary
             self.currentPrompt = latest.title
         }
+        if needsMigrationFlush {
+            flushTasksToDisk()
+        }
     }
 
-    private func saveTasks() {
-        let trimmed = Array(tasks.prefix(25))
-        if let data = try? jsonEncoder.encode(trimmed) {
+    private func saveTasks(dirtyId: UUID? = nil, immediate: Bool = true) {
+        if let dirtyId {
+            dirtyTaskIds.insert(dirtyId)
+        }
+        if tasks.count > 25 {
+            let dropped = tasks.dropFirst(25)
+            for old in dropped {
+                taskHistories[old.id] = nil
+                dirtyTaskIds.remove(old.id)
+                try? FileManager.default.removeItem(at: chatFileURL(for: old.id))
+            }
+            tasks = Array(tasks.prefix(25))
+        }
+        if immediate {
+            pendingSaveTask?.cancel()
+            pendingSaveTask = nil
+            flushTasksToDisk()
+        } else if pendingSaveTask == nil {
+            pendingSaveTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled else { return }
+                self?.pendingSaveTask = nil
+                self?.flushTasksToDisk()
+            }
+        }
+    }
+
+    private func flushTasksToDisk() {
+        let toWrite = dirtyTaskIds
+        dirtyTaskIds.removeAll()
+        for id in toWrite {
+            guard var record = tasks.first(where: { $0.id == id }) else { continue }
+            record.isSummaryOnly = false
+            record.messageCount = record.messages.count
+            record.logCount = record.logs.count
+            if let data = try? jsonEncoder.encode(record) {
+                try? data.write(to: chatFileURL(for: id), options: .atomic)
+            }
+        }
+        let index = Array(tasks.prefix(25)).map { $0.summaryCopy() }
+        if let data = try? jsonEncoder.encode(index) {
             try? data.write(to: URL(fileURLWithPath: tasksFilePath), options: .atomic)
         }
     }
@@ -328,8 +397,179 @@ final class GeminiNeonAgent: ObservableObject {
         )
     }
 
-    func statusResponse() -> AgentStatusResponse {
-        AgentStatusResponse(
+    func effectiveContextLimit(for targetProvider: ModelProvider, model targetModel: String, lmStudioURL: String? = nil) -> Int {
+        let url = lmStudioURL ?? self.lmStudioBaseURL
+        let key = "\(GhostMacURL.normalizeOpenAIBase(url))|\(targetModel)"
+        let detected = detectedContextLengths[key]
+        let defaultLM = LMStudioLauncher.contextLength(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+        return ContextManager.contextLimit(provider: targetProvider, detectedLimit: detected, defaultLMStudioLimit: defaultLM)
+    }
+
+    func taskRecord(id: UUID) -> GhostMacTaskRecord? {
+        guard var record = tasks.first(where: { $0.id == id }) else { return nil }
+        record.isSummaryOnly = false
+        record.messageCount = record.messages.count
+        record.logCount = record.logs.count
+        return record
+    }
+
+    func deleteTask(id: UUID) -> SimpleResponse {
+        if activeTaskId == id && (state == .running || state == .awaitingApproval) {
+            return SimpleResponse(ok: false, message: "Stop this chat before deleting it.")
+        }
+        guard let idx = tasks.firstIndex(where: { $0.id == id }) else {
+            return SimpleResponse(ok: false, message: "Chat not found.")
+        }
+        tasks.remove(at: idx)
+        taskHistories[id] = nil
+        dirtyTaskIds.remove(id)
+        try? FileManager.default.removeItem(at: chatFileURL(for: id))
+        if activeTaskId == id {
+            if let next = tasks.first {
+                activeTaskId = next.id
+                logs = next.logs
+                lastSummary = next.lastSummary
+                currentPrompt = next.title
+            } else {
+                activeTaskId = nil
+                logs = []
+                lastSummary = nil
+                currentPrompt = nil
+            }
+            stepCount = 0
+        }
+        saveTasks(immediate: true)
+        return SimpleResponse(ok: true, message: "Deleted chat.")
+    }
+
+    func renameTask(id: UUID, title: String) -> SimpleResponse {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            return SimpleResponse(ok: false, message: "Title cannot be empty.")
+        }
+        guard let idx = tasks.firstIndex(where: { $0.id == id }) else {
+            return SimpleResponse(ok: false, message: "Chat not found.")
+        }
+        tasks[idx].title = String(cleaned.prefix(120))
+        tasks[idx].updatedAt = Date()
+        if activeTaskId == id {
+            currentPrompt = tasks[idx].title
+        }
+        saveTasks(dirtyId: id, immediate: true)
+        return SimpleResponse(ok: true, message: "Renamed chat.")
+    }
+
+    func compactTask(id: UUID?) async -> SimpleResponse {
+        guard state != .running && state != .awaitingApproval else {
+            return SimpleResponse(ok: false, message: "Stop the running chat before compacting.")
+        }
+        let targetId = id ?? activeTaskId ?? tasks.first?.id
+        guard let tid = targetId, let idx = tasks.firstIndex(where: { $0.id == tid }) else {
+            return SimpleResponse(ok: false, message: "No chat selected.")
+        }
+        guard isProviderConfigured else {
+            return SimpleResponse(ok: false, message: "Provider is not configured.")
+        }
+
+        let record = tasks[idx]
+        let runProvider = self.provider
+        let runModel = self.model
+        let key = effectiveApiKey
+        let lmURL = GhostMacURL.normalizeOpenAIBase(self.lmStudioBaseURL)
+        let lmKey = effectiveLMStudioApiKey
+
+        let transcript: String
+        if let stored = taskHistories[tid], stored.provider == runProvider, !stored.entries.isEmpty {
+            transcript = ContextManager.renderTranscriptForSummary(stored.entries, provider: runProvider)
+        } else {
+            let start = min(record.summarizedMessageCount ?? 0, record.messages.count)
+            transcript = ContextManager.renderMessagesForSummary(Array(record.messages[start...]))
+        }
+        guard transcript.count >= 250 || (taskHistories[tid]?.entries.count ?? 0) > 4 else {
+            return SimpleResponse(ok: true, message: "Chat context is already compact.")
+        }
+
+        if runProvider == .lmStudio {
+            do {
+                if let ctx = try await LMStudioLauncher.shared.prepare(baseURL: lmURL, apiKey: lmKey, model: runModel) {
+                    detectedContextLengths["\(lmURL)|\(runModel)"] = ctx
+                }
+            } catch {
+                return SimpleResponse(ok: false, message: "LM Studio is not ready: \(error.localizedDescription)")
+            }
+        }
+
+        let prompt = ContextManager.buildSummarizationPrompt(existingSummary: record.contextSummary, transcript: transcript)
+        do {
+            let summary = try await requestSummary(
+                provider: runProvider,
+                model: runModel,
+                apiKey: key,
+                lmStudioBaseURL: lmURL,
+                lmStudioApiKey: lmKey,
+                prompt: prompt
+            )
+            guard let curIdx = tasks.firstIndex(where: { $0.id == tid }) else {
+                return SimpleResponse(ok: false, message: "Chat was deleted.")
+            }
+            let compacted = ContextManager.applyCompaction(summary: summary, keptTail: [], provider: runProvider)
+            let est = ContextManager.estimateTokens(in: compacted, provider: runProvider)
+            let limit = effectiveContextLimit(for: runProvider, model: runModel, lmStudioURL: lmURL)
+
+            tasks[curIdx].contextSummary = summary
+            tasks[curIdx].summarizedMessageCount = tasks[curIdx].messages.count
+            tasks[curIdx].estimatedTokens = est
+            tasks[curIdx].contextLimit = limit
+            tasks[curIdx].updatedAt = Date()
+            taskHistories[tid] = StoredHistory(provider: runProvider, entries: compacted)
+            let entry = AgentLogEntry(kind: .info, title: "Context compacted", detail: "Estimated ~\(ContextManager.formatTokenCount(est)) tokens.")
+            tasks[curIdx].logs.append(entry)
+            if tasks[curIdx].logs.count > 60 {
+                tasks[curIdx].logs.removeFirst(tasks[curIdx].logs.count - 60)
+            }
+            if activeTaskId == tid {
+                logs.append(entry)
+                if logs.count > 120 { logs.removeFirst(logs.count - 120) }
+            }
+            saveTasks(dirtyId: tid, immediate: true)
+            return SimpleResponse(ok: true, message: "Compacted to ~\(ContextManager.formatTokenCount(est)) tokens.")
+        } catch {
+            return SimpleResponse(ok: false, message: "Compaction failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func updateTaskTokenStats(taskId: UUID, tokens: Int, limit: Int) {
+        guard let idx = tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        tasks[idx].estimatedTokens = tokens
+        tasks[idx].contextLimit = limit
+    }
+
+    func statusResponse(compact: Bool = false, requestedTaskId: UUID? = nil) -> AgentStatusResponse {
+        let slice = Array(tasks.prefix(20))
+        let activeRec = activeTaskId.flatMap { id in tasks.first(where: { $0.id == id }) }
+        if compact {
+            let summaries = slice.map { $0.summaryCopy() }
+            let targetId = requestedTaskId ?? activeTaskId
+            let selected = targetId.flatMap { taskRecord(id: $0) }
+            return AgentStatusResponse(
+                state: state,
+                model: model,
+                currentPrompt: currentPrompt,
+                stepCount: stepCount,
+                maxSteps: maxSteps,
+                lastSummary: lastSummary,
+                logs: logs,
+                activeTaskId: activeTaskId,
+                pendingApproval: pendingApproval,
+                tasks: summaries,
+                schedules: schedules,
+                provider: provider,
+                selectedTask: selected,
+                promptTokens: activeRec?.estimatedTokens,
+                contextLimit: activeRec?.contextLimit
+            )
+        }
+        return AgentStatusResponse(
             state: state,
             model: model,
             currentPrompt: currentPrompt,
@@ -339,9 +579,12 @@ final class GeminiNeonAgent: ObservableObject {
             logs: logs,
             activeTaskId: activeTaskId,
             pendingApproval: pendingApproval,
-            tasks: Array(tasks.prefix(20)),
+            tasks: slice,
             schedules: schedules,
-            provider: provider
+            provider: provider,
+            selectedTask: nil,
+            promptTokens: activeRec?.estimatedTokens,
+            contextLimit: activeRec?.contextLimit
         )
     }
 
@@ -357,7 +600,7 @@ final class GeminiNeonAgent: ObservableObject {
                 tasks[idx].logs.removeFirst(tasks[idx].logs.count - 60)
             }
             tasks[idx].updatedAt = Date()
-            saveTasks()
+            saveTasks(dirtyId: tid, immediate: false)
         }
     }
 
@@ -365,7 +608,7 @@ final class GeminiNeonAgent: ObservableObject {
         guard let idx = tasks.firstIndex(where: { $0.id == taskId }) else { return }
         tasks[idx].messages.append(TaskMessage(role: role, text: text))
         tasks[idx].updatedAt = Date()
-        saveTasks()
+        saveTasks(dirtyId: taskId, immediate: true)
     }
 
     private func setTaskState(_ newState: AgentRunState, taskId: UUID, summary: String? = nil) {
@@ -376,7 +619,7 @@ final class GeminiNeonAgent: ObservableObject {
             if let summary {
                 tasks[idx].lastSummary = summary
             }
-            saveTasks()
+            saveTasks(dirtyId: taskId, immediate: true)
         }
     }
 
@@ -448,6 +691,9 @@ final class GeminiNeonAgent: ObservableObject {
         guard !trimmedPrompt.isEmpty else {
             return SimpleResponse(ok: false, message: "Prompt cannot be empty.")
         }
+        guard state != .running && state != .awaitingApproval else {
+            return SimpleResponse(ok: false, message: "A chat is currently running. Stop it before starting a new chat.")
+        }
         let runProvider = providerOverride ?? self.provider
         let key = effectiveApiKey
         if runProvider == .gemini && key.isEmpty {
@@ -456,8 +702,6 @@ final class GeminiNeonAgent: ObservableObject {
         }
         let runLMStudioURL = GhostMacURL.normalizeOpenAIBase(self.lmStudioBaseURL)
         let runLMStudioKey = effectiveLMStudioApiKey
-
-        cancelActiveTaskSilently()
 
         let overrideModel = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let runModel: String
@@ -469,18 +713,17 @@ final class GeminiNeonAgent: ObservableObject {
             runModel = rememberedModel(for: runProvider)
         }
         let stepsLimit = GhostMacDefaults.clampMaxSteps(maxStepsOverride ?? configuredMaxSteps)
+        let ctxLimit = effectiveContextLimit(for: runProvider, model: runModel, lmStudioURL: runLMStudioURL)
 
         let taskRecord = GhostMacTaskRecord(
             title: trimmedPrompt,
             state: .running,
             model: runModel,
-            messages: [TaskMessage(role: "user", text: trimmedPrompt)]
+            messages: [TaskMessage(role: "user", text: trimmedPrompt)],
+            contextLimit: ctxLimit
         )
         self.tasks.insert(taskRecord, at: 0)
-        if self.tasks.count > 25 {
-            self.tasks = Array(self.tasks.prefix(25))
-        }
-        saveTasks()
+        saveTasks(dirtyId: taskRecord.id, immediate: true)
 
         self.provider = runProvider
         self.model = runModel
@@ -519,6 +762,9 @@ final class GeminiNeonAgent: ObservableObject {
         guard !trimmed.isEmpty else {
             return SimpleResponse(ok: false, message: "Message cannot be empty.")
         }
+        guard state != .running && state != .awaitingApproval else {
+            return SimpleResponse(ok: false, message: "A chat is currently running. Stop it before sending another message.")
+        }
         let targetId = taskId ?? activeTaskId ?? tasks.first?.id
         guard let tid = targetId, let idx = tasks.firstIndex(where: { $0.id == tid }) else {
             return startPrompt(trimmed, maxStepsOverride: maxStepsOverride)
@@ -531,8 +777,6 @@ final class GeminiNeonAgent: ObservableObject {
         let runLMStudioURL = GhostMacURL.normalizeOpenAIBase(self.lmStudioBaseURL)
         let runLMStudioKey = effectiveLMStudioApiKey
 
-        cancelActiveTaskSilently()
-
         let runModel = self.model
         let stepsLimit = GhostMacDefaults.clampMaxSteps(maxStepsOverride ?? configuredMaxSteps)
 
@@ -543,7 +787,7 @@ final class GeminiNeonAgent: ObservableObject {
         record.model = runModel
         record.updatedAt = Date()
         tasks.insert(record, at: 0)
-        saveTasks()
+        saveTasks(dirtyId: tid, immediate: true)
 
         self.activeTaskId = tid
         self.currentPrompt = record.title
@@ -603,7 +847,7 @@ final class GeminiNeonAgent: ObservableObject {
                    let idx = self.tasks.firstIndex(where: { $0.id == taskId }),
                    self.tasks[idx].state != .idle {
                     self.tasks[idx].state = .idle
-                    self.saveTasks()
+                    self.saveTasks(dirtyId: taskId, immediate: true)
                 }
             } else {
                 if self.state == .running || self.state == .stopping || self.state == .awaitingApproval {
@@ -620,29 +864,17 @@ final class GeminiNeonAgent: ObservableObject {
         }
 
         // If continuing a task whose in-memory history was cleared (e.g. after restart or provider switch),
-        // seed from saved text messages in the active provider's format.
+        // seed from saved summary + unsummarized text messages in the active provider's format.
         if isFollowUp && history.isEmpty, let rec = tasks.first(where: { $0.id == taskId }) {
-            let priorMessages = rec.messages.dropLast()
-            for msg in priorMessages {
-                switch provider {
-                case .gemini:
-                    history.append([
-                        "role": msg.role == "user" ? "user" : "model",
-                        "parts": [["text": msg.text]]
-                    ])
-                case .lmStudio:
-                    history.append([
-                        "role": msg.role == "user" ? "user" : "assistant",
-                        "content": msg.text
-                    ])
-                }
-            }
+            history = ContextManager.rebuildHistoryFromRecord(rec, provider: provider, excludingLastUserMessage: true)
         }
 
         if provider == .lmStudio {
             appendLog(kind: .info, title: "Preparing \(model)", detail: "Loading a local model can take a minute.")
             do {
-                try await LMStudioLauncher.shared.prepare(baseURL: lmStudioBaseURL, apiKey: lmStudioApiKey, model: model)
+                if let detectedCtx = try await LMStudioLauncher.shared.prepare(baseURL: lmStudioBaseURL, apiKey: lmStudioApiKey, model: model) {
+                    detectedContextLengths["\(lmStudioBaseURL)|\(model)"] = detectedCtx
+                }
             } catch {
                 if Task.isCancelled { return }
                 appendLog(kind: .error, title: "LM Studio is not ready", detail: error.localizedDescription)
@@ -651,6 +883,9 @@ final class GeminiNeonAgent: ObservableObject {
             }
             if Task.isCancelled { return }
         }
+
+        let ctxLimit = effectiveContextLimit(for: provider, model: model, lmStudioURL: lmStudioBaseURL)
+        var turnStartIndex = history.count
 
         let promptText = isFollowUp
             ? "Follow-up from user: \(prompt)\n\nInspect the latest screenshot below and continue completing the user's request."
@@ -663,22 +898,79 @@ final class GeminiNeonAgent: ObservableObject {
         appendUserTurn(text: promptText, jpeg: initialJPEG, provider: provider, to: &history)
 
         var autoContinueCount = 0
-        let screenshotKeepCount = provider == .lmStudio ? 2 : 3
+        var actionRecap: [String] = []
+        var lastPromptTokens = ContextManager.estimateTokens(in: history, provider: provider)
+        updateTaskTokenStats(taskId: taskId, tokens: lastPromptTokens, limit: ctxLimit)
+        let screenshotHighWater = provider == .lmStudio ? 4 : 6
+        let screenshotKeepAfterPrune = 2
 
         for step in 1...maxSteps {
             if Task.isCancelled { return }
             self.stepCount = step
 
-            do {
-                let turn = try await requestNextTurn(
+            if ContextManager.shouldCompact(promptTokens: lastPromptTokens, limit: ctxLimit, historyCount: history.count) {
+                let compacted = await compactHistoryInPlace(
+                    taskId: taskId,
+                    history: &history,
                     provider: provider,
                     model: model,
                     apiKey: apiKey,
                     lmStudioBaseURL: lmStudioBaseURL,
                     lmStudioApiKey: lmStudioApiKey,
-                    history: history
+                    aggressive: false
                 )
                 if Task.isCancelled { return }
+                if compacted {
+                    turnStartIndex = min(2, history.count)
+                    lastPromptTokens = ContextManager.estimateTokens(in: history, provider: provider)
+                    updateTaskTokenStats(taskId: taskId, tokens: lastPromptTokens, limit: ctxLimit)
+                }
+            }
+
+            do {
+                let turn: AgentTurnResponse
+                do {
+                    turn = try await requestNextTurn(
+                        provider: provider,
+                        model: model,
+                        apiKey: apiKey,
+                        lmStudioBaseURL: lmStudioBaseURL,
+                        lmStudioApiKey: lmStudioApiKey,
+                        history: history
+                    )
+                } catch let firstError where ContextManager.isContextLengthError(firstError) && history.count >= 4 {
+                    if Task.isCancelled { return }
+                    appendLog(kind: .info, title: "Context limit reached", detail: "Compacting older history and retrying…")
+                    let compacted = await compactHistoryInPlace(
+                        taskId: taskId,
+                        history: &history,
+                        provider: provider,
+                        model: model,
+                        apiKey: apiKey,
+                        lmStudioBaseURL: lmStudioBaseURL,
+                        lmStudioApiKey: lmStudioApiKey,
+                        aggressive: true
+                    )
+                    if Task.isCancelled { return }
+                    guard compacted else { throw firstError }
+                    turnStartIndex = min(2, history.count)
+                    lastPromptTokens = ContextManager.estimateTokens(in: history, provider: provider)
+                    updateTaskTokenStats(taskId: taskId, tokens: lastPromptTokens, limit: ctxLimit)
+                    turn = try await requestNextTurn(
+                        provider: provider,
+                        model: model,
+                        apiKey: apiKey,
+                        lmStudioBaseURL: lmStudioBaseURL,
+                        lmStudioApiKey: lmStudioApiKey,
+                        history: history
+                    )
+                }
+                if Task.isCancelled { return }
+
+                if let pt = turn.promptTokens {
+                    lastPromptTokens = pt
+                    updateTaskTokenStats(taskId: taskId, tokens: pt, limit: ctxLimit)
+                }
 
                 for thought in turn.thoughts {
                     appendLog(kind: .thought, title: "Thinking", detail: String(thought.prefix(240)))
@@ -719,8 +1011,22 @@ final class GeminiNeonAgent: ObservableObject {
                     self.lastSummary = finalSummary
                     appendMessage(role: "assistant", text: finalSummary, taskId: taskId)
                     appendLog(kind: .result, title: "Completed", detail: finalSummary)
-                    pruneScreenshots(in: &history, provider: provider, keepLast: 2)
+                    // Collapse this completed turn's intermediate tool traces, screenshots, and reasoning
+                    // so follow-ups keep the thread compact while preserving earlier context.
+                    history = ContextManager.collapseCompletedTurn(
+                        history: history,
+                        turnStartIndex: turnStartIndex,
+                        userPrompt: prompt,
+                        assistantSummary: finalSummary,
+                        actionRecap: actionRecap,
+                        provider: provider
+                    )
                     taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
+                    updateTaskTokenStats(
+                        taskId: taskId,
+                        tokens: ContextManager.estimateTokens(in: history, provider: provider),
+                        limit: ctxLimit
+                    )
                     setTaskState(.idle, taskId: taskId, summary: finalSummary)
                     return
                 }
@@ -782,6 +1088,13 @@ final class GeminiNeonAgent: ObservableObject {
 
                     let argSummary = GeminiAPIClient.formatArgs(call.args)
                     appendLog(kind: .action, title: call.name, detail: argSummary)
+                    if call.name == "open_app", let appName = call.args["name"] as? String, !appName.isEmpty {
+                        actionRecap.append("open_app(\(appName))")
+                    } else if call.name == "run_shell", let cmd = call.args["command"] as? String {
+                        actionRecap.append("run_shell(\(String(cmd.prefix(32))))")
+                    } else {
+                        actionRecap.append(call.name)
+                    }
 
                     let toolResult = await executeTool(name: call.name, args: call.args)
                     toolResults.append((call, toolResult))
@@ -794,7 +1107,16 @@ final class GeminiNeonAgent: ObservableObject {
                 let nextJPEG = try? await captureScreenshot(for: provider, quality: 0.70)
                 appendToolResults(toolResults, jpeg: nextJPEG, provider: provider, to: &history)
 
-                pruneScreenshots(in: &history, provider: provider, keepLast: screenshotKeepCount)
+                ContextManager.ageOutOldToolOutputs(in: &history, provider: provider, keepRecentEntries: 10, maxOutputChars: 500)
+                let pruned = ContextManager.pruneScreenshotsBatched(
+                    in: &history,
+                    provider: provider,
+                    highWater: screenshotHighWater,
+                    keepAfterPrune: screenshotKeepAfterPrune
+                )
+                let est = ContextManager.estimateTokens(in: history, provider: provider)
+                lastPromptTokens = pruned ? est : max(lastPromptTokens, est)
+                updateTaskTokenStats(taskId: taskId, tokens: lastPromptTokens, limit: ctxLimit)
                 taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
 
             } catch is CancellationError {
@@ -812,8 +1134,88 @@ final class GeminiNeonAgent: ObservableObject {
         appendLog(kind: .info, title: "Reached max steps (\(maxSteps))", detail: limitMsg)
         appendMessage(role: "assistant", text: limitMsg, taskId: taskId)
         self.lastSummary = limitMsg
+        ContextManager.ageOutOldToolOutputs(in: &history, provider: provider, keepRecentEntries: 8, maxOutputChars: 500)
+        ContextManager.pruneScreenshots(in: &history, provider: provider, keepLast: 2)
         taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
+        updateTaskTokenStats(taskId: taskId, tokens: ContextManager.estimateTokens(in: history, provider: provider), limit: ctxLimit)
         setTaskState(.idle, taskId: taskId, summary: limitMsg)
+    }
+
+    private func compactHistoryInPlace(
+        taskId: UUID,
+        history: inout [[String: Any]],
+        provider: ModelProvider,
+        model: String,
+        apiKey: String,
+        lmStudioBaseURL: String,
+        lmStudioApiKey: String,
+        aggressive: Bool
+    ) async -> Bool {
+        let keepRecent = aggressive ? 2 : 6
+        guard let split = ContextManager.findSafeSplitIndex(in: history, provider: provider, keepRecentEntries: keepRecent),
+              split >= 2, split < history.count else {
+            return false
+        }
+        let prefixEntries = Array(history[0..<split])
+        var tailEntries = Array(history[split...])
+        ContextManager.pruneScreenshots(in: &tailEntries, provider: provider, keepLast: aggressive ? 1 : 2)
+        if aggressive {
+            ContextManager.ageOutOldToolOutputs(in: &tailEntries, provider: provider, keepRecentEntries: 2, maxOutputChars: 300)
+        }
+
+        let existingSummary = tasks.first(where: { $0.id == taskId })?.contextSummary
+        let transcript = ContextManager.renderTranscriptForSummary(
+            prefixEntries,
+            provider: provider,
+            maxChars: aggressive ? 10_000 : 20_000
+        )
+        let prompt = ContextManager.buildSummarizationPrompt(existingSummary: existingSummary, transcript: transcript)
+
+        let summaryText: String
+        do {
+            summaryText = try await requestSummary(
+                provider: provider,
+                model: model,
+                apiKey: apiKey,
+                lmStudioBaseURL: lmStudioBaseURL,
+                lmStudioApiKey: lmStudioApiKey,
+                prompt: prompt
+            )
+        } catch {
+            if !aggressive {
+                appendLog(kind: .info, title: "Auto-compaction skipped", detail: error.localizedDescription)
+                return false
+            }
+            // Deterministic fallback so a context-length error can still recover.
+            summaryText = existingSummary ?? "Earlier conversation steps were omitted to stay within the model's context limit."
+        }
+
+        history = ContextManager.applyCompaction(summary: summaryText, keptTail: tailEntries, provider: provider)
+        taskHistories[taskId] = StoredHistory(provider: provider, entries: history)
+        if let idx = tasks.firstIndex(where: { $0.id == taskId }) {
+            tasks[idx].contextSummary = summaryText
+            tasks[idx].summarizedMessageCount = max(tasks[idx].summarizedMessageCount ?? 0, max(0, tasks[idx].messages.count - 1))
+            saveTasks(dirtyId: taskId, immediate: true)
+        }
+        let est = ContextManager.estimateTokens(in: history, provider: provider)
+        appendLog(kind: .info, title: "Compacted context", detail: "Summarized \(split) earlier entries (~ \(ContextManager.formatTokenCount(est)) tokens remaining).")
+        return true
+    }
+
+    private func requestSummary(
+        provider: ModelProvider,
+        model: String,
+        apiKey: String,
+        lmStudioBaseURL: String,
+        lmStudioApiKey: String,
+        prompt: String
+    ) async throws -> String {
+        switch provider {
+        case .gemini:
+            return try await GeminiAPIClient.summarize(model: model, apiKey: apiKey, prompt: prompt)
+        case .lmStudio:
+            return try await LMStudioAPIClient.summarize(baseURL: lmStudioBaseURL, apiKey: lmStudioApiKey, model: model, prompt: prompt)
+        }
     }
 
     private func captureScreenshot(for provider: ModelProvider, quality: Double) async throws -> Data {
@@ -855,6 +1257,7 @@ final class GeminiNeonAgent: ObservableObject {
             }
 
             let finishReason = (firstCandidate["finishReason"] as? String) ?? "UNKNOWN"
+            let promptTokens = GeminiAPIClient.intArg((responseJSON["usageMetadata"] as? [String: Any])?["promptTokenCount"])
             guard let modelContent = firstCandidate["content"] as? [String: Any],
                   let parts = modelContent["parts"] as? [[String: Any]],
                   !parts.isEmpty else {
@@ -863,7 +1266,8 @@ final class GeminiNeonAgent: ObservableObject {
                     textChunks: [],
                     toolCalls: [],
                     finishReason: finishReason,
-                    rawAssistantMessage: nil
+                    rawAssistantMessage: nil,
+                    promptTokens: promptTokens
                 )
             }
 
@@ -889,7 +1293,8 @@ final class GeminiNeonAgent: ObservableObject {
                 textChunks: textChunks,
                 toolCalls: toolCalls,
                 finishReason: finishReason,
-                rawAssistantMessage: modelContent
+                rawAssistantMessage: modelContent,
+                promptTokens: promptTokens
             )
         }
     }

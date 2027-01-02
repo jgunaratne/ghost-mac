@@ -53,6 +53,7 @@ final class PhoneAgentServer: @unchecked Sendable {
 
     private struct Request {
         let route: String
+        let queryItems: [String: String]
         let authorization: String?
         let body: Data
     }
@@ -70,12 +71,18 @@ final class PhoneAgentServer: @unchecked Sendable {
         }
         let length = max(0, Int(headers["content-length"] ?? "0") ?? 0)
         guard data.distance(from: end.upperBound, to: data.endIndex) >= length else { return nil }
-        let path = words[1].split(separator: "?").first.map(String.init) ?? "/"
-        return Request(route: "\(words[0]) \(path)", authorization: headers["authorization"], body: Data(data[end.upperBound...].prefix(length)))
+        let rawTarget = String(words[1])
+        let comps = URLComponents(string: "http://localhost" + rawTarget)
+        let path = comps?.path ?? (rawTarget.split(separator: "?").first.map(String.init) ?? "/")
+        var queryItems: [String: String] = [:]
+        for item in comps?.queryItems ?? [] {
+            queryItems[item.name] = item.value ?? ""
+        }
+        return Request(route: "\(words[0]) \(path)", queryItems: queryItems, authorization: headers["authorization"], body: Data(data[end.upperBound...].prefix(length)))
     }
 
     @MainActor
-    private func route(_ request: Request) -> Data {
+    private func route(_ request: Request) async -> Data {
         guard request.authorization == authorization else {
             return reply(401, SimpleResponse(ok: false, message: "Unauthorized"))
         }
@@ -84,7 +91,23 @@ final class PhoneAgentServer: @unchecked Sendable {
         case "GET /health":
             return reply(200, agent.health())
         case "GET /status":
-            return reply(200, agent.status())
+            let compactFlag = request.queryItems["compact"]?.lowercased()
+            let compact = compactFlag == "1" || compactFlag == "true"
+            let taskId = request.queryItems["taskId"].flatMap(UUID.init(uuidString:))
+            return reply(200, agent.status(compact: compact, requestedTaskID: taskId))
+        case "GET /tasks":
+            guard let idStr = request.queryItems["id"], let id = UUID(uuidString: idStr) else { break }
+            if let record = agent.taskRecord(id: id) { return reply(200, record) }
+            return reply(404, SimpleResponse(ok: false, message: "Chat not found"))
+        case "DELETE /tasks":
+            guard let idStr = request.queryItems["id"], let id = UUID(uuidString: idStr) else { break }
+            return result(agent.deleteTask(id: id))
+        case "POST /tasks/rename":
+            guard let body = decode(TaskRenameRequest.self) else { break }
+            return result(agent.renameTask(id: body.taskId, title: body.title))
+        case "POST /tasks/compact":
+            let body = decode(TaskCompactRequest.self) ?? TaskCompactRequest()
+            return result(await agent.compactTask(id: body.taskId))
         case "GET /screen":
             guard let image = agent.lastScreenshot else { return reply(404, SimpleResponse(ok: false, message: "No screenshot yet")) }
             return raw(200, "image/jpeg", image)

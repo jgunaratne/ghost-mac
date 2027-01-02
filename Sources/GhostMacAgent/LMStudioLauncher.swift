@@ -42,19 +42,25 @@ actor LMStudioLauncher {
         return await LMStudioAPIClient.listModels(baseURL: baseURL, apiKey: apiKey)
     }
 
-    /// Makes sure `model` is ready to answer. Throws a message suitable for showing to the user.
-    func prepare(baseURL: String, apiKey: String, model: String) async throws {
+    /// Makes sure `model` is ready to answer. Returns the model's known context length when available.
+    @discardableResult
+    func prepare(baseURL: String, apiKey: String, model: String) async throws -> Int? {
         let listing = await listModels(baseURL: baseURL, apiKey: apiKey)
         guard listing.ok else {
             throw Self.failure(listing.error ?? "LM Studio is not responding.")
         }
+        let matching = listing.models.first(where: { $0.id == model })
         // Servers other than LM Studio don't report whether a model is loaded; leave those alone.
-        guard Self.isThisMac(baseURL), listing.models.contains(where: { $0.isLoaded != nil }) else { return }
-        guard let entry = listing.models.first(where: { $0.id == model }) else {
+        guard Self.isThisMac(baseURL), listing.models.contains(where: { $0.isLoaded != nil }) else {
+            return matching?.contextLength
+        }
+        guard let entry = matching else {
             let installed = listing.models.map(\.id).joined(separator: ", ")
             throw Self.failure("\(model) is not installed in LM Studio on this Mac. Installed models: \(installed).")
         }
-        guard entry.isLoaded == false, let tool = Self.toolURL else { return }
+        guard entry.isLoaded == false, let tool = Self.toolURL else {
+            return entry.contextLength
+        }
 
         let context = Self.contextLength(physicalMemory: ProcessInfo.processInfo.physicalMemory)
         let result = await Self.run(
@@ -65,6 +71,7 @@ actor LMStudioLauncher {
         guard result.succeeded else {
             throw Self.failure("LM Studio could not load \(model). It may need more memory than this Mac has free. \(result.output.suffix(300))")
         }
+        return context
     }
 
     private static func failure(_ message: String) -> NSError {

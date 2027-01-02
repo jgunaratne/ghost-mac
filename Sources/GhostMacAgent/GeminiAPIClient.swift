@@ -21,6 +21,23 @@ struct AgentTurnResponse {
     let toolCalls: [AgentToolCall]
     let finishReason: String
     let rawAssistantMessage: [String: Any]?
+    let promptTokens: Int?
+
+    init(
+        thoughts: [String],
+        textChunks: [String],
+        toolCalls: [AgentToolCall],
+        finishReason: String,
+        rawAssistantMessage: [String: Any]?,
+        promptTokens: Int? = nil
+    ) {
+        self.thoughts = thoughts
+        self.textChunks = textChunks
+        self.toolCalls = toolCalls
+        self.finishReason = finishReason
+        self.rawAssistantMessage = rawAssistantMessage
+        self.promptTokens = promptTokens
+    }
 
     var isEmpty: Bool {
         thoughts.isEmpty && textChunks.isEmpty && toolCalls.isEmpty
@@ -104,6 +121,51 @@ enum GeminiAPIClient {
             throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
         }
         return json
+    }
+
+    static func summarize(model: String, apiKey: String, prompt: String) async throws -> String {
+        let model = model == "gemini-4-helium" ? "gemini-helium" : model
+        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(apiKey)") else {
+            throw NSError(domain: "GhostMacAgent", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid Gemini endpoint URL"])
+        }
+        let body: [String: Any] = [
+            "systemInstruction": [
+                "parts": [["text": "You produce concise, accurate summaries of agent conversation history. Preserve concrete facts, paths, URLs, and decisions."]]
+            ],
+            "contents": [
+                ["role": "user", "parts": [["text": prompt]]]
+            ],
+            "generationConfig": [
+                "temperature": 0.1,
+                "maxOutputTokens": 1024
+            ]
+        ]
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let msg = extractErrorMessage(from: json) ?? "HTTP \(http.statusCode)"
+            throw NSError(domain: "GeminiAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+        guard let candidates = json["candidates"] as? [[String: Any]],
+              let parts = (candidates.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]] else {
+            throw NSError(domain: "GeminiAPI", code: -2, userInfo: [NSLocalizedDescriptionKey: "Empty summary response"])
+        }
+        let text = parts
+            .filter { ($0["thought"] as? Bool) != true }
+            .compactMap { $0["text"] as? String }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            throw NSError(domain: "GeminiAPI", code: -2, userInfo: [NSLocalizedDescriptionKey: "Empty summary response"])
+        }
+        return text
     }
 
     static func extractErrorMessage(from json: [String: Any]) -> String? {

@@ -14,6 +14,7 @@ struct GhostMacPopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var promptText = ""
     @State private var showActivity = true
+    @State private var showSteps = false
     @State private var clickMode: String = "click" // "click", "double_click", "right_click"
     @State private var lastClickIndicator: CGPoint?
 
@@ -50,6 +51,9 @@ struct GhostMacPopoverView: View {
         }
         .onChange(of: client.isThisMac) { _, _ in
             invalidatePopoverShadow()
+        }
+        .onChange(of: isRunning) { _, running in
+            if running { showSteps = true }
         }
     }
 
@@ -290,10 +294,12 @@ struct GhostMacPopoverView: View {
             promptInputBar
 
             if let msg = client.feedbackMessage, !msg.isEmpty {
+                let isInfo = msg.hasPrefix("Compacted") || msg.hasPrefix("Chat context is already compact")
+                let tint: Color = isInfo ? .accentColor : .red
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    Image(systemName: isInfo ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(tint)
                         .padding(.top, 1)
                         .accessibilityHidden(true)
                     Text(msg)
@@ -315,10 +321,10 @@ struct GhostMacPopoverView: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.12))
+                .background(tint.opacity(0.12))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.red.opacity(0.45), lineWidth: 1)
+                        .stroke(tint.opacity(0.45), lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityElement(children: .contain)
@@ -567,8 +573,9 @@ struct GhostMacPopoverView: View {
                 .padding(.leading, 4)
                 .accessibilityHidden(true)
 
+            let hasSelectedChat = client.displayedTask != nil
             TextField(
-                client.status?.activeTaskId != nil
+                hasSelectedChat
                     ? "Follow up with \(client.provider == .gemini ? "Gemini Neon" : client.model)…"
                     : "Ask \(client.provider == .gemini ? "Gemini Neon" : client.model) to do something…",
                 text: $promptText,
@@ -580,7 +587,7 @@ struct GhostMacPopoverView: View {
             .padding(.vertical, 4)
             .frame(minHeight: 26)
             .disabled(!client.canSend || client.isSendingPrompt)
-            .accessibilityLabel(client.status?.activeTaskId != nil ? "Follow-up prompt for Gemini Neon" : "Prompt for Gemini Neon")
+            .accessibilityLabel(hasSelectedChat ? "Follow-up prompt for Gemini Neon" : "Prompt for Gemini Neon")
             .onSubmit {
                 submitPrompt(newTask: false)
             }
@@ -599,21 +606,6 @@ struct GhostMacPopoverView: View {
                 .help("Stop Gemini Neon")
                 .accessibilityLabel("Stop running task")
             } else {
-                if client.status?.activeTaskId != nil {
-                    Button {
-                        submitPrompt(newTask: true)
-                    } label: {
-                        Image(systemName: "plus.circle")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
-                    .help("Start as a new task")
-                    .accessibilityLabel("Start as a new task")
-                }
-
                 Button {
                     submitPrompt(newTask: false)
                 } label: {
@@ -682,83 +674,212 @@ struct GhostMacPopoverView: View {
     }
 
     private var activityLogView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    showActivity.toggle()
+        let selected = client.displayedTask
+        let isViewingActive = selected != nil && selected?.id == client.status?.activeTaskId
+        let taskLogs: [AgentLogEntry] = {
+            if let selected {
+                if isViewingActive, let live = client.status?.logs, !live.isEmpty {
+                    return live
                 }
-            } label: {
-                HStack(spacing: 6) {
+                return selected.logs
+            }
+            return []
+        }()
+        let chatList = client.status?.tasks ?? []
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        showActivity.toggle()
+                    }
+                } label: {
                     Image(systemName: showActivity ? "chevron.down" : "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text("Activity")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary.opacity(0.85))
-                    Spacer()
-                    if let summary = client.status?.lastSummary, !summary.isEmpty, !isRunning {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.footnote)
-                                .foregroundStyle(GhostMacTheme.successForeground)
-                                .accessibilityHidden(true)
-                            Text("Done")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.primary)
+                        .frame(width: 14, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showActivity ? "Collapse chat" : "Expand chat")
+
+                Menu {
+                    Button {
+                        client.startNewChat()
+                    } label: {
+                        Label("New Chat", systemImage: "square.and.pencil")
+                    }
+                    if !chatList.isEmpty {
+                        Divider()
+                        ForEach(chatList) { task in
+                            Button {
+                                client.selectTask(task.id)
+                            } label: {
+                                let title = task.title.count > 44 ? String(task.title.prefix(43)) + "…" : task.title
+                                let suffix = task.state == .running ? " (running)" : " (\(task.effectiveMessageCount))"
+                                if !client.isComposingNewChat && task.id == selected?.id {
+                                    Label(title + suffix, systemImage: "checkmark")
+                                } else {
+                                    Text(title + suffix)
+                                }
+                            }
                         }
                     }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(client.isComposingNewChat ? "New Chat" : (selected?.title ?? "Chat"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary.opacity(0.88))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: 230, alignment: .leading)
                 }
-                .contentShape(Rectangle())
+                .menuStyle(.borderlessButton)
+                .help("Switch between chats or start a new chat")
+                .accessibilityLabel("Current chat: \(client.isComposingNewChat ? "New Chat" : (selected?.title ?? "Chat"))")
+
+                Spacer(minLength: 4)
+
+                if client.isCompacting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .help("Compacting chat context…")
+                } else if let task = selected, let tokens = task.estimatedTokens, let limit = task.contextLimit, limit > 0 {
+                    Text("\(ContextManager.formatTokenCount(tokens))/\(ContextManager.formatTokenCount(limit))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Double(tokens) >= Double(limit) * 0.72 ? .orange : .secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06))
+                        .clipShape(Capsule())
+                        .help("Estimated context usage: \(tokens) of \(limit) tokens")
+                }
+
+                Button {
+                    client.startNewChat()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(client.isComposingNewChat)
+                .help("New chat")
+                .accessibilityLabel("Start a new chat")
+
+                if let task = selected {
+                    Menu {
+                        Button {
+                            Task { await client.compactTask(task.id) }
+                        } label: {
+                            Label("Compact Context", systemImage: "arrow.down.right.and.arrow.up.left")
+                        }
+                        .disabled(isRunning || client.isCompacting)
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            Task { await client.deleteTask(task.id) }
+                        } label: {
+                            Label("Delete Chat", systemImage: "trash")
+                        }
+                        .disabled(isRunning && isViewingActive)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .help("Chat actions")
+                    .accessibilityLabel("Chat actions")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Activity log")
-            .accessibilityValue(showActivity ? "Expanded" : "Collapsed")
-            .accessibilityAddTraits(.isHeader)
 
             if showActivity {
-                if let logs = client.status?.logs, !logs.isEmpty {
+                if client.isComposingNewChat {
+                    Text("New chat — click the screen to interact directly, or type a goal above to start a fresh thread.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color.primary.opacity(0.035))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else if let task = selected, (!task.messages.isEmpty || !taskLogs.isEmpty) {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 7) {
-                                ForEach(logs.suffix(40)) { entry in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Image(systemName: icon(for: entry.kind))
-                                            .font(.footnote)
-                                            .foregroundStyle(color(for: entry.kind))
-                                            .frame(width: 15)
-                                            .padding(.top, 2)
-                                            .accessibilityHidden(true)
-
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.title)
-                                                .font(.callout.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                            if let detail = entry.detail, !detail.isEmpty {
-                                                if entry.kind == .result || entry.kind == .thought {
-                                                    MarkdownText(detail, font: .footnote)
-                                                        .foregroundStyle(.primary.opacity(0.84))
-                                                        .textSelection(.enabled)
-                                                } else {
-                                                    Text(detail)
-                                                        .font(.footnote)
-                                                        .foregroundStyle(.primary.opacity(0.84))
-                                                        .textSelection(.enabled)
-                                                        .fixedSize(horizontal: false, vertical: true)
-                                                }
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(task.messages) { msg in
+                                    HStack(alignment: .top) {
+                                        if msg.role == "user" { Spacer(minLength: 40) }
+                                        Group {
+                                            if msg.role == "user" {
+                                                Text(msg.text)
+                                                    .font(.callout)
+                                            } else {
+                                                MarkdownText(msg.text, font: .callout)
                                             }
                                         }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(msg.role == "user" ? GhostMacTheme.primaryAction : Color.primary.opacity(0.07))
+                                        .foregroundStyle(msg.role == "user" ? .white : .primary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .textSelection(.enabled)
+                                        if msg.role != "user" { Spacer(minLength: 20) }
                                     }
-                                    .id(entry.id)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id(msg.id)
                                 }
+
+                                if !taskLogs.isEmpty {
+                                    DisclosureGroup("Steps (\(taskLogs.count))", isExpanded: $showSteps) {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            ForEach(taskLogs.suffix(40)) { entry in
+                                                HStack(alignment: .top, spacing: 7) {
+                                                    Image(systemName: icon(for: entry.kind))
+                                                        .font(.caption)
+                                                        .foregroundStyle(color(for: entry.kind))
+                                                        .frame(width: 14)
+                                                        .padding(.top, 2)
+                                                        .accessibilityHidden(true)
+
+                                                    VStack(alignment: .leading, spacing: 1) {
+                                                        Text(entry.title)
+                                                            .font(.footnote.weight(.medium))
+                                                            .foregroundStyle(.primary)
+                                                        if let detail = entry.detail, !detail.isEmpty {
+                                                            Text(detail)
+                                                                .font(.caption)
+                                                                .foregroundStyle(.secondary)
+                                                                .textSelection(.enabled)
+                                                                .fixedSize(horizontal: false, vertical: true)
+                                                        }
+                                                    }
+                                                }
+                                                .id(entry.id)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
+                                        }
+                                        .padding(.top, 4)
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                }
+
                                 Color.clear
                                     .frame(height: 1)
                                     .id("activity-bottom")
                             }
                             .padding(10)
                         }
-                        .frame(height: 190)
+                        .frame(height: 210)
                         .background(Color.primary.opacity(0.035))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -766,23 +887,43 @@ struct GhostMacPopoverView: View {
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .onAppear {
+                            if isRunning && isViewingActive { showSteps = true }
                             DispatchQueue.main.async {
                                 proxy.scrollTo("activity-bottom", anchor: .bottom)
                             }
                         }
-                        .onChange(of: logs.last?.id) { _, _ in
+                        .onChange(of: task.id) { _, _ in
+                            showSteps = isRunning && isViewingActive
+                            DispatchQueue.main.async {
+                                proxy.scrollTo("activity-bottom", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: task.messages.count) { _, _ in
                             DispatchQueue.main.async {
                                 withAnimation(.easeOut(duration: 0.2)) {
                                     proxy.scrollTo("activity-bottom", anchor: .bottom)
                                 }
                             }
                         }
-                        .onChange(of: logs.count) { _, _ in
+                        .onChange(of: taskLogs.last?.id) { _, _ in
                             DispatchQueue.main.async {
-                                proxy.scrollTo("activity-bottom", anchor: .bottom)
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo("activity-bottom", anchor: .bottom)
+                                }
                             }
                         }
                     }
+                } else if selected?.isSummaryOnly == true {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading chat…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.primary.opacity(0.035))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
                     Text("Click the screen to interact directly, or type a goal above for Gemini Neon.")
                         .font(.footnote)
@@ -887,13 +1028,14 @@ struct GhostMacPopoverView: View {
     }
 
     private func submitPrompt(newTask: Bool = false) {
+        guard !isRunning else { return }
         let text = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         promptText = ""
         Task {
             let started: Bool
-            if !newTask && client.status?.activeTaskId != nil {
-                started = await client.sendFollowUp(text)
+            if !newTask, let tid = client.displayedTask?.id {
+                started = await client.sendFollowUp(text, taskId: tid)
             } else {
                 started = await client.sendPrompt(text)
             }

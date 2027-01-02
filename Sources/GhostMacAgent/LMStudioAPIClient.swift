@@ -75,7 +75,54 @@ enum LMStudioAPIClient {
         return try parseChatCompletion(json, model: model)
     }
 
+    static func summarize(
+        baseURL: String,
+        apiKey: String,
+        model: String,
+        prompt: String,
+        session: URLSession = .shared
+    ) async throws -> String {
+        let normalized = GhostMacURL.normalizeOpenAIBase(baseURL)
+        guard let url = URL(string: normalized + "/chat/completions"),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            throw NSError(domain: "LMStudioAPI", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid LM Studio URL: \(baseURL)"])
+        }
+        let body: [String: Any] = [
+            "model": model,
+            "messages": [
+                ["role": "system", "content": "You produce concise, accurate summaries of agent conversation history. Preserve concrete facts, paths, URLs, and decisions."],
+                ["role": "user", "content": prompt]
+            ],
+            "temperature": 0.1,
+            "max_tokens": 1024,
+            "stream": false
+        ]
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 180
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await session.data(for: request)
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let msg = extractErrorMessage(from: json) ?? "HTTP \(http.statusCode)"
+            throw NSError(domain: "LMStudioAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+        let parsed = try parseChatCompletion(json, model: model)
+        let text = parsed.textChunks.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            throw NSError(domain: "LMStudioAPI", code: -2, userInfo: [NSLocalizedDescriptionKey: "Empty summary response"])
+        }
+        return text
+    }
+
     static func parseChatCompletion(_ json: [String: Any], model: String) throws -> AgentTurnResponse {
+        let promptTokens = GeminiAPIClient.intArg((json["usage"] as? [String: Any])?["prompt_tokens"])
         guard let choices = json["choices"] as? [[String: Any]],
               let first = choices.first else {
             let errMsg = extractErrorMessage(from: json) ?? "No choices returned from \(model)."
@@ -89,7 +136,8 @@ enum LMStudioAPIClient {
                 textChunks: [],
                 toolCalls: [],
                 finishReason: finishReason,
-                rawAssistantMessage: nil
+                rawAssistantMessage: nil,
+                promptTokens: promptTokens
             )
         }
 
@@ -176,7 +224,8 @@ enum LMStudioAPIClient {
             textChunks: textChunks,
             toolCalls: parsedCalls,
             finishReason: finishReason,
-            rawAssistantMessage: assistantMessage
+            rawAssistantMessage: assistantMessage,
+            promptTokens: promptTokens
         )
     }
 
@@ -320,13 +369,22 @@ enum LMStudioAPIClient {
             let caps = item["capabilities"] as? [String: Any]
             let vision = caps?["vision"] as? Bool
             let toolUse = caps?["trained_for_tool_use"] as? Bool
-            let loaded = (item["loaded_instances"] as? [Any]).map { !$0.isEmpty }
+            let loadedInstances = item["loaded_instances"] as? [[String: Any]]
+            let loaded = loadedInstances.map { !$0.isEmpty } ?? (item["loaded_instances"] as? [Any]).map { !$0.isEmpty }
+            let instanceCtx = loadedInstances?
+                .compactMap { ($0["config"] as? [String: Any])?["context_length"] }
+                .compactMap { GeminiAPIClient.intArg($0) }
+                .first
+            let contextLength = instanceCtx
+                ?? GeminiAPIClient.intArg(item["max_context_length"])
+                ?? GeminiAPIClient.intArg(item["context_length"])
             result.append(AvailableModel(
                 id: key,
                 displayName: displayName,
                 supportsVision: vision,
                 supportsToolUse: toolUse,
-                isLoaded: loaded
+                isLoaded: loaded,
+                contextLength: contextLength
             ))
         }
         return result
@@ -344,12 +402,15 @@ enum LMStudioAPIClient {
             let toolUse = caps.map { $0.contains("tool_use") }
             let state = (item["state"] as? String)?.lowercased()
             let loaded = state.map { $0 == "loaded" }
+            let contextLength = GeminiAPIClient.intArg(item["loaded_context_length"])
+                ?? GeminiAPIClient.intArg(item["max_context_length"])
             result.append(AvailableModel(
                 id: id,
                 displayName: nil,
                 supportsVision: vision,
                 supportsToolUse: toolUse,
-                isLoaded: loaded
+                isLoaded: loaded,
+                contextLength: contextLength
             ))
         }
         return result

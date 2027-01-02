@@ -166,8 +166,41 @@ final class GhostMacHTTPServer: @unchecked Sendable {
             return jsonResponse(status: 200, body: health)
 
         case ("GET", "/status"):
-            let status = await MainActor.run { GeminiNeonAgent.shared.statusResponse() }
+            let compactFlag = req.queryItems["compact"]?.lowercased()
+            let compact = compactFlag == "1" || compactFlag == "true"
+            let requestedTaskId = req.queryItems["taskId"].flatMap(UUID.init(uuidString:))
+            let status = await MainActor.run {
+                GeminiNeonAgent.shared.statusResponse(compact: compact, requestedTaskId: requestedTaskId)
+            }
             return jsonResponse(status: 200, body: status)
+
+        case ("GET", "/tasks"):
+            guard let idStr = req.queryItems["id"], let uuid = UUID(uuidString: idStr) else {
+                return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Missing or invalid id"))
+            }
+            if let record = await MainActor.run(body: { GeminiNeonAgent.shared.taskRecord(id: uuid) }) {
+                return jsonResponse(status: 200, body: record)
+            }
+            return jsonResponse(status: 404, body: SimpleResponse(ok: false, message: "Chat not found"))
+
+        case ("DELETE", "/tasks"):
+            guard let idStr = req.queryItems["id"], let uuid = UUID(uuidString: idStr) else {
+                return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Missing or invalid id"))
+            }
+            let result = await MainActor.run { GeminiNeonAgent.shared.deleteTask(id: uuid) }
+            return jsonResponse(status: result.ok ? 200 : 400, body: result)
+
+        case ("POST", "/tasks/rename"):
+            guard let payload = try? JSONDecoder().decode(TaskRenameRequest.self, from: req.body) else {
+                return jsonResponse(status: 400, body: SimpleResponse(ok: false, message: "Invalid JSON payload"))
+            }
+            let result = await MainActor.run { GeminiNeonAgent.shared.renameTask(id: payload.taskId, title: payload.title) }
+            return jsonResponse(status: result.ok ? 200 : 400, body: result)
+
+        case ("POST", "/tasks/compact"):
+            let payload = (try? JSONDecoder().decode(TaskCompactRequest.self, from: req.body)) ?? TaskCompactRequest()
+            let result = await GeminiNeonAgent.shared.compactTask(id: payload.taskId)
+            return jsonResponse(status: result.ok ? 200 : 400, body: result)
 
         case ("GET", "/models"):
             let (configuredURL, apiKey) = await MainActor.run {

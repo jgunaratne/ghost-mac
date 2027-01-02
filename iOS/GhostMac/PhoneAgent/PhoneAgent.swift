@@ -58,16 +58,105 @@ final class PhoneAgent {
         )
     }
 
-    func status() -> AgentStatusResponse {
+    func status(compact: Bool = false, requestedTaskID: UUID? = nil) -> AgentStatusResponse {
         if awaitingStatusPickup, state != .running, state != .awaitingApproval {
             awaitingStatusPickup = false
             scheduleExit(after: 0.8)
         }
+        if compact {
+            let targetID = requestedTaskID ?? activeTaskID
+            return AgentStatusResponse(
+                state: state, model: settings.model, currentPrompt: activeTask?.title, stepCount: stepCount, maxSteps: maxSteps,
+                lastSummary: activeTask?.lastSummary, logs: activeTask?.logs ?? [], activeTaskId: activeTaskID,
+                pendingApproval: pendingApproval, tasks: tasks.map { $0.summaryCopy() }, provider: .gemini,
+                selectedTask: targetID.flatMap { taskRecord(id: $0) },
+                promptTokens: activeTask?.estimatedTokens, contextLimit: activeTask?.contextLimit
+            )
+        }
         return AgentStatusResponse(
             state: state, model: settings.model, currentPrompt: activeTask?.title, stepCount: stepCount, maxSteps: maxSteps,
             lastSummary: activeTask?.lastSummary, logs: activeTask?.logs ?? [], activeTaskId: activeTaskID,
-            pendingApproval: pendingApproval, tasks: tasks, provider: .gemini
+            pendingApproval: pendingApproval, tasks: tasks, provider: .gemini,
+            selectedTask: nil,
+            promptTokens: activeTask?.estimatedTokens, contextLimit: activeTask?.contextLimit
         )
+    }
+
+    func taskRecord(id: UUID) -> GhostMacTaskRecord? {
+        guard var record = tasks.first(where: { $0.id == id }) else { return nil }
+        record.isSummaryOnly = false
+        record.messageCount = record.messages.count
+        record.logCount = record.logs.count
+        return record
+    }
+
+    func deleteTask(id: UUID) -> SimpleResponse {
+        if activeTaskID == id && (state == .running || state == .awaitingApproval) {
+            return SimpleResponse(ok: false, message: "Stop this chat before deleting it.")
+        }
+        guard let index = tasks.firstIndex(where: { $0.id == id }) else {
+            return SimpleResponse(ok: false, message: "Chat not found.")
+        }
+        tasks.remove(at: index)
+        histories[id] = nil
+        if activeTaskID == id {
+            activeTaskID = tasks.first?.id
+            stepCount = 0
+        }
+        saveTasks()
+        return SimpleResponse(ok: true, message: "Deleted chat.")
+    }
+
+    func renameTask(id: UUID, title: String) -> SimpleResponse {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return SimpleResponse(ok: false, message: "Title cannot be empty.") }
+        guard let index = tasks.firstIndex(where: { $0.id == id }) else {
+            return SimpleResponse(ok: false, message: "Chat not found.")
+        }
+        tasks[index].title = String(cleaned.prefix(120))
+        tasks[index].updatedAt = Date()
+        saveTasks()
+        return SimpleResponse(ok: true, message: "Renamed chat.")
+    }
+
+    func compactTask(id: UUID?) async -> SimpleResponse {
+        guard state != .running && state != .awaitingApproval else {
+            return SimpleResponse(ok: false, message: "Stop the running chat before compacting.")
+        }
+        guard let targetID = id ?? activeTaskID ?? tasks.first?.id,
+              let index = tasks.firstIndex(where: { $0.id == targetID }) else {
+            return SimpleResponse(ok: false, message: "No chat selected.")
+        }
+        let key = PhoneAgentLink.apiKey
+        guard !key.isEmpty else { return SimpleResponse(ok: false, message: "Add your Gemini API key in Settings first.") }
+        let record = tasks[index]
+        let transcript: String
+        if let stored = histories[targetID], !stored.isEmpty {
+            transcript = ContextManager.renderTranscriptForSummary(stored, provider: .gemini)
+        } else {
+            let start = min(record.summarizedMessageCount ?? 0, record.messages.count)
+            transcript = ContextManager.renderMessagesForSummary(Array(record.messages[start...]))
+        }
+        guard transcript.count >= 250 || (histories[targetID]?.count ?? 0) > 4 else {
+            return SimpleResponse(ok: true, message: "Chat context is already compact.")
+        }
+        let prompt = ContextManager.buildSummarizationPrompt(existingSummary: record.contextSummary, transcript: transcript)
+        do {
+            let summary = try await PhoneGemini.summarize(model: settings.model, apiKey: key, prompt: prompt)
+            let compacted = ContextManager.applyCompaction(summary: summary, keptTail: [], provider: .gemini)
+            let est = ContextManager.estimateTokens(in: compacted, provider: .gemini)
+            let limit = ContextManager.defaultGeminiContextBudget
+            histories[targetID] = compacted
+            update(targetID) { task in
+                task.contextSummary = summary
+                task.summarizedMessageCount = task.messages.count
+                task.estimatedTokens = est
+                task.contextLimit = limit
+            }
+            return SimpleResponse(ok: true, message: "Compacted to ~\(ContextManager.formatTokenCount(est)) tokens.")
+        } catch {
+            return SimpleResponse(ok: false, message: "Compaction failed: \(error.localizedDescription)")
+        }
     }
 
     func configure(_ update: ConfigUpdateRequest) {
@@ -80,10 +169,12 @@ final class PhoneAgent {
     func start(prompt: String, taskID: UUID?, model: String?, maxSteps limit: Int?) -> SimpleResponse {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return SimpleResponse(ok: false, message: "Prompt cannot be empty.") }
+        guard state != .running && state != .awaitingApproval else {
+            return SimpleResponse(ok: false, message: "A chat is currently running. Stop it before starting or switching chats.")
+        }
         let key = PhoneAgentLink.apiKey
         guard !key.isEmpty else { return SimpleResponse(ok: false, message: "Add your Gemini API key in Settings first.") }
 
-        cancelRun()
         cancelExit()
         if let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty { settings.model = model }
         maxSteps = GhostMacDefaults.clampMaxSteps(limit ?? settings.maxSteps)
@@ -141,6 +232,9 @@ final class PhoneAgent {
 
     private func work(on id: UUID, prompt: String, isFollowUp: Bool, model: String, key: String, limit: Int) async {
         var contents = isFollowUp ? (histories[id] ?? priorMessages(of: id)) : []
+        var turnStartIndex = contents.count
+        var actionRecap: [String] = []
+        let ctxLimit = ContextManager.defaultGeminiContextBudget
         // Let GhostMac receive its reply before it goes to the background.
         try? await Task.sleep(nanoseconds: 600_000_000)
         guard !Task.isCancelled else { return }
@@ -148,14 +242,35 @@ final class PhoneAgent {
         await pause(1.3)
 
         contents.append(turn(text: (isFollowUp ? "Follow-up from the user: " : "The user's request: ") + prompt + "\n\nThis is the phone's screen now."))
+        var lastPromptTokens = ContextManager.estimateTokens(in: contents, provider: .gemini)
+        update(id) { $0.estimatedTokens = lastPromptTokens; $0.contextLimit = ctxLimit }
 
         for step in 1...limit {
             await waitWhileGhostMacIsOpen()
             guard !Task.isCancelled else { return }
             stepCount = step
+            if ContextManager.shouldCompact(promptTokens: lastPromptTokens, limit: ctxLimit, historyCount: contents.count) {
+                if await compactInPlace(id: id, contents: &contents, model: model, key: key, aggressive: false) {
+                    turnStartIndex = min(2, contents.count)
+                    lastPromptTokens = ContextManager.estimateTokens(in: contents, provider: .gemini)
+                    update(id) { $0.estimatedTokens = lastPromptTokens; $0.contextLimit = ctxLimit }
+                }
+            }
             do {
-                let json = try await askGemini(model: model, key: key, contents: contents)
+                let json: [String: Any]
+                do {
+                    json = try await askGemini(model: model, key: key, contents: contents)
+                } catch let firstError where ContextManager.isContextLengthError(firstError) && contents.count >= 4 {
+                    guard await compactInPlace(id: id, contents: &contents, model: model, key: key, aggressive: true) else { throw firstError }
+                    turnStartIndex = min(2, contents.count)
+                    lastPromptTokens = ContextManager.estimateTokens(in: contents, provider: .gemini)
+                    json = try await askGemini(model: model, key: key, contents: contents)
+                }
                 guard !Task.isCancelled else { return }
+                if let pt = ((json["usageMetadata"] as? [String: Any])?["promptTokenCount"] as? NSNumber)?.intValue {
+                    lastPromptTokens = pt
+                    update(id) { $0.estimatedTokens = pt; $0.contextLimit = ctxLimit }
+                }
                 guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
                     let reason = (json["promptFeedback"] as? [String: Any])?["blockReason"] as? String
                     throw PhoneGemini.failure(reason.map { "Gemini blocked this request: \($0)." } ?? "Gemini returned no answer.")
@@ -171,8 +286,18 @@ final class PhoneAgent {
                     .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 let calls = parts.compactMap { $0["functionCall"] as? [String: Any] }
                 if calls.isEmpty {
-                    histories[id] = pruned(contents, keep: 1)
                     let summary = text.isEmpty ? "Done." : text
+                    contents = ContextManager.collapseCompletedTurn(
+                        history: contents,
+                        turnStartIndex: turnStartIndex,
+                        userPrompt: prompt,
+                        assistantSummary: summary,
+                        actionRecap: actionRecap,
+                        provider: .gemini
+                    )
+                    histories[id] = contents
+                    let est = ContextManager.estimateTokens(in: contents, provider: .gemini)
+                    update(id) { $0.estimatedTokens = est; $0.contextLimit = ctxLimit }
                     log(.result, "Completed", summary)
                     append(TaskMessage(role: "assistant", text: summary), to: id)
                     finish(.idle, summary: summary, id: id)
@@ -186,7 +311,13 @@ final class PhoneAgent {
                     await waitWhileGhostMacIsOpen()
                     guard !Task.isCancelled else { return }
                     let name = call["name"] as? String ?? ""
-                    let result = await perform(name, call["args"] as? [String: Any] ?? [:])
+                    let args = call["args"] as? [String: Any] ?? [:]
+                    if name == "open_app", let app = args["name"] as? String, !app.isEmpty {
+                        actionRecap.append("open_app(\(app))")
+                    } else if !name.isEmpty {
+                        actionRecap.append(name)
+                    }
+                    let result = await perform(name, args)
                     guard !Task.isCancelled else { return }
                     var reply: [String: Any] = ["name": name, "response": result]
                     if let callID = call["id"] { reply["id"] = callID }
@@ -196,7 +327,11 @@ final class PhoneAgent {
                 await waitWhileGhostMacIsOpen()
                 guard !Task.isCancelled else { return }
                 contents.append(turn(parts: replies))
-                contents = pruned(contents, keep: 3)
+                ContextManager.ageOutOldToolOutputs(in: &contents, provider: .gemini, keepRecentEntries: 10, maxOutputChars: 500)
+                let pruned = ContextManager.pruneScreenshotsBatched(in: &contents, provider: .gemini, highWater: 6, keepAfterPrune: 2)
+                let est = ContextManager.estimateTokens(in: contents, provider: .gemini)
+                lastPromptTokens = pruned ? est : max(lastPromptTokens, est)
+                update(id) { $0.estimatedTokens = lastPromptTokens; $0.contextLimit = ctxLimit }
                 histories[id] = contents
             } catch {
                 guard !Task.isCancelled else { return }
@@ -208,9 +343,40 @@ final class PhoneAgent {
             }
         }
         let message = "Stopped after \(limit) steps. Send a follow-up to continue."
+        ContextManager.ageOutOldToolOutputs(in: &contents, provider: .gemini)
+        ContextManager.pruneScreenshots(in: &contents, provider: .gemini, keepLast: 2)
+        histories[id] = contents
+        let est = ContextManager.estimateTokens(in: contents, provider: .gemini)
+        update(id) { $0.estimatedTokens = est; $0.contextLimit = ctxLimit }
         append(TaskMessage(role: "assistant", text: message), to: id)
         finish(.idle, summary: message, id: id)
         bringGhostMacForward()
+    }
+
+    private func compactInPlace(id: UUID, contents: inout [[String: Any]], model: String, key: String, aggressive: Bool) async -> Bool {
+        guard let split = ContextManager.findSafeSplitIndex(in: contents, provider: .gemini, keepRecentEntries: aggressive ? 2 : 6),
+              split >= 2, split < contents.count else { return false }
+        let prefix = Array(contents[0..<split])
+        var tail = Array(contents[split...])
+        ContextManager.pruneScreenshots(in: &tail, provider: .gemini, keepLast: aggressive ? 1 : 2)
+        let existing = tasks.first(where: { $0.id == id })?.contextSummary
+        let transcript = ContextManager.renderTranscriptForSummary(prefix, provider: .gemini, maxChars: aggressive ? 10_000 : 20_000)
+        let prompt = ContextManager.buildSummarizationPrompt(existingSummary: existing, transcript: transcript)
+        let summaryText: String
+        do {
+            summaryText = try await PhoneGemini.summarize(model: model, apiKey: key, prompt: prompt)
+        } catch {
+            guard aggressive else { return false }
+            summaryText = existing ?? "Earlier steps omitted to stay within context limit."
+        }
+        contents = ContextManager.applyCompaction(summary: summaryText, keptTail: tail, provider: .gemini)
+        histories[id] = contents
+        update(id) { task in
+            task.contextSummary = summaryText
+            task.summarizedMessageCount = max(task.summarizedMessageCount ?? 0, max(0, task.messages.count - 1))
+        }
+        log(.info, "Compacted context", "Summarized \(split) earlier entries.")
+        return true
     }
 
     /// Phones change networks often, so a dropped connection gets a second and third try.
@@ -329,9 +495,8 @@ final class PhoneAgent {
     }
 
     private func priorMessages(of id: UUID) -> [[String: Any]] {
-        (tasks.first { $0.id == id }?.messages.dropLast() ?? []).map {
-            ["role": $0.role == "user" ? "user" : "model", "parts": [["text": $0.text]]]
-        }
+        guard let record = tasks.first(where: { $0.id == id }) else { return [] }
+        return ContextManager.rebuildHistoryFromRecord(record, provider: .gemini, excludingLastUserMessage: true)
     }
 
     // MARK: - State

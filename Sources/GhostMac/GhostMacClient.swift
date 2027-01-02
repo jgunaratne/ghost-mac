@@ -34,8 +34,12 @@ final class GhostMacClient: ObservableObject {
     @Published var connectionError: String?
     @Published var feedbackMessage: String?
     @Published var isSendingPrompt = false
+    @Published var isCompacting = false
     @Published var lastUpdated: Date?
     @Published var popoverInteractMode = true
+    @Published var selectedTaskId: UUID?
+    @Published var isComposingNewChat = false
+    @Published var selectedTaskDetail: GhostMacTaskRecord?
 
     let videoStream = H264VideoStreamClient()
 
@@ -244,6 +248,10 @@ final class GhostMacClient: ObservableObject {
         screenError = nil
         connectionError = nil
         feedbackMessage = nil
+        selectedTaskId = nil
+        isComposingNewChat = false
+        selectedTaskDetail = nil
+        isCompacting = false
         lastNotifiedApprovalId = nil
         lastObservedState = .idle
 
@@ -520,17 +528,162 @@ final class GhostMacClient: ObservableObject {
         }
     }
 
+    var displayedTask: GhostMacTaskRecord? {
+        guard !isComposingNewChat else { return nil }
+        let targetId = selectedTaskId ?? status?.activeTaskId
+        if let targetId {
+            if let detail = selectedTaskDetail, detail.id == targetId {
+                return detail
+            }
+            if let found = status?.tasks.first(where: { $0.id == targetId }) {
+                return found
+            }
+        }
+        if let first = status?.tasks.first {
+            if let detail = selectedTaskDetail, detail.id == first.id {
+                return detail
+            }
+            return first
+        }
+        return nil
+    }
+
+    func startNewChat() {
+        isComposingNewChat = true
+        selectedTaskId = nil
+        selectedTaskDetail = nil
+        feedbackMessage = nil
+    }
+
+    func selectTask(_ id: UUID) {
+        isComposingNewChat = false
+        selectedTaskId = id
+        feedbackMessage = nil
+        if let full = status?.tasks.first(where: { $0.id == id && $0.isSummaryOnly != true }) {
+            selectedTaskDetail = full
+        } else if selectedTaskDetail?.id != id {
+            selectedTaskDetail = nil
+        }
+        Task { await fetchTaskDetail(id) }
+    }
+
+    func fetchTaskDetail(_ id: UUID) async {
+        guard let req = makeRequest(path: "/tasks?id=\(id.uuidString)") else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let record = try? decoder.decode(GhostMacTaskRecord.self, from: data) {
+                if !isComposingNewChat && (selectedTaskId == nil || selectedTaskId == id) {
+                    self.selectedTaskDetail = record
+                }
+            }
+        } catch {
+            // Keep existing cached record or summary
+        }
+    }
+
+    func deleteTask(_ id: UUID) async {
+        guard let req = makeRequest(path: "/tasks?id=\(id.uuidString)", method: "DELETE") else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse {
+                if http.statusCode == 404 {
+                    feedbackMessage = "Update GhostMacAgent on \(displayHostName) to delete chats."
+                    return
+                }
+                if let res = try? decoder.decode(SimpleResponse.self, from: data), !res.ok {
+                    feedbackMessage = res.message
+                    return
+                }
+            }
+            if selectedTaskId == id { selectedTaskId = nil }
+            if selectedTaskDetail?.id == id { selectedTaskDetail = nil }
+            await fetchStatus()
+        } catch {
+            feedbackMessage = "Failed to delete chat: \(error.localizedDescription)"
+        }
+    }
+
+    func renameTask(_ id: UUID, title: String) async {
+        let payload = TaskRenameRequest(taskId: id, title: title)
+        guard let body = try? JSONEncoder().encode(payload),
+              let req = makeRequest(path: "/tasks/rename", method: "POST", body: body) else { return }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 404 {
+                feedbackMessage = "Update GhostMacAgent on \(displayHostName) to rename chats."
+                return
+            }
+            if let res = try? decoder.decode(SimpleResponse.self, from: data), !res.ok {
+                feedbackMessage = res.message
+                return
+            }
+            await fetchStatus()
+        } catch {
+            feedbackMessage = "Failed to rename chat: \(error.localizedDescription)"
+        }
+    }
+
+    func compactTask(_ id: UUID? = nil) async {
+        isCompacting = true
+        feedbackMessage = nil
+        defer { isCompacting = false }
+        let targetId = id ?? displayedTask?.id
+        let payload = TaskCompactRequest(taskId: targetId)
+        guard let body = try? JSONEncoder().encode(payload),
+              var req = makeRequest(path: "/tasks/compact", method: "POST", body: body) else { return }
+        req.timeoutInterval = 180
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 404 {
+                feedbackMessage = "Update GhostMacAgent on \(displayHostName) to compact context."
+                return
+            }
+            if let res = try? decoder.decode(SimpleResponse.self, from: data) {
+                feedbackMessage = res.message
+            }
+            await fetchStatus()
+        } catch {
+            feedbackMessage = "Compaction failed: \(error.localizedDescription)"
+        }
+    }
+
     func fetchStatus() async {
-        guard let req = makeRequest(path: "/status") else { return }
+        var path = "/status?compact=1"
+        if !isComposingNewChat, let tid = selectedTaskId ?? status?.activeTaskId {
+            path += "&taskId=\(tid.uuidString)"
+        }
+        guard let req = makeRequest(path: path) else { return }
         do {
             let (data, resp) = try await session.data(for: req)
             if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
                 let decoded = try decoder.decode(AgentStatusResponse.self, from: data)
                 self.status = decoded
+                syncSelectedTask(from: decoded)
                 checkNotifications(for: decoded)
             }
         } catch {
             // Keep last known status
+        }
+    }
+
+    private func syncSelectedTask(from decoded: AgentStatusResponse) {
+        guard !isComposingNewChat else { return }
+        if let selectedId = selectedTaskId, !decoded.tasks.contains(where: { $0.id == selectedId }) {
+            selectedTaskId = nil
+            selectedTaskDetail = nil
+        }
+        let desiredId = selectedTaskId ?? decoded.activeTaskId ?? decoded.tasks.first?.id
+        guard let desiredId else {
+            selectedTaskDetail = nil
+            return
+        }
+        if let sel = decoded.selectedTask, sel.id == desiredId {
+            selectedTaskDetail = sel
+        } else if let full = decoded.tasks.first(where: { $0.id == desiredId && $0.isSummaryOnly != true }) {
+            selectedTaskDetail = full
+        } else if selectedTaskDetail?.id != desiredId {
+            Task { await fetchTaskDetail(desiredId) }
         }
     }
 
@@ -577,6 +730,11 @@ final class GhostMacClient: ObservableObject {
             } else {
                 ok = true
             }
+            if ok {
+                isComposingNewChat = false
+                selectedTaskId = nil
+                selectedTaskDetail = nil
+            }
             await refreshAll()
             return ok
         } catch {
@@ -598,7 +756,7 @@ final class GhostMacClient: ObservableObject {
             return false
         }
 
-        let payload = FollowUpRequest(taskId: taskId ?? status?.activeTaskId, message: trimmed, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
+        let payload = FollowUpRequest(taskId: taskId ?? selectedTaskId ?? status?.activeTaskId, message: trimmed, maxSteps: GhostMacDefaults.clampMaxSteps(maxSteps))
         guard let body = try? JSONEncoder().encode(payload),
               let req = makeRequest(path: "/followup", method: "POST", body: body) else { return false }
 
@@ -610,6 +768,12 @@ final class GhostMacClient: ObservableObject {
                 ok = res.ok
             } else {
                 ok = true
+            }
+            if ok {
+                isComposingNewChat = false
+                if let tid = payload.taskId {
+                    selectedTaskId = tid
+                }
             }
             await refreshAll()
             return ok

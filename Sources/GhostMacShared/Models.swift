@@ -47,19 +47,22 @@ public struct AvailableModel: Codable, Identifiable, Sendable, Equatable, Hashab
     public let supportsVision: Bool?
     public let supportsToolUse: Bool?
     public let isLoaded: Bool?
+    public let contextLength: Int?
 
     public init(
         id: String,
         displayName: String? = nil,
         supportsVision: Bool? = nil,
         supportsToolUse: Bool? = nil,
-        isLoaded: Bool? = nil
+        isLoaded: Bool? = nil,
+        contextLength: Int? = nil
     ) {
         self.id = id
         self.displayName = displayName
         self.supportsVision = supportsVision
         self.supportsToolUse = supportsToolUse
         self.isLoaded = isLoaded
+        self.contextLength = contextLength
     }
 
     public var label: String {
@@ -237,6 +240,42 @@ public struct GhostMacTaskRecord: Codable, Identifiable, Sendable, Equatable {
     public var messages: [TaskMessage]
     public var logs: [AgentLogEntry]
     public var lastSummary: String?
+    public var contextSummary: String?
+    public var summarizedMessageCount: Int?
+    public var estimatedTokens: Int?
+    public var contextLimit: Int?
+    public var messageCount: Int?
+    public var logCount: Int?
+    public var isSummaryOnly: Bool?
+
+    public var effectiveMessageCount: Int {
+        messageCount ?? messages.count
+    }
+
+    public var effectiveLogCount: Int {
+        logCount ?? logs.count
+    }
+
+    public func summaryCopy() -> GhostMacTaskRecord {
+        GhostMacTaskRecord(
+            id: id,
+            title: title,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            state: state,
+            model: model,
+            messages: [],
+            logs: [],
+            lastSummary: lastSummary,
+            contextSummary: contextSummary,
+            summarizedMessageCount: summarizedMessageCount,
+            estimatedTokens: estimatedTokens,
+            contextLimit: contextLimit,
+            messageCount: effectiveMessageCount,
+            logCount: effectiveLogCount,
+            isSummaryOnly: true
+        )
+    }
 
     public init(
         id: UUID = UUID(),
@@ -247,7 +286,14 @@ public struct GhostMacTaskRecord: Codable, Identifiable, Sendable, Equatable {
         model: String = GhostMacDefaults.defaultModel,
         messages: [TaskMessage] = [],
         logs: [AgentLogEntry] = [],
-        lastSummary: String? = nil
+        lastSummary: String? = nil,
+        contextSummary: String? = nil,
+        summarizedMessageCount: Int? = nil,
+        estimatedTokens: Int? = nil,
+        contextLimit: Int? = nil,
+        messageCount: Int? = nil,
+        logCount: Int? = nil,
+        isSummaryOnly: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -258,6 +304,31 @@ public struct GhostMacTaskRecord: Codable, Identifiable, Sendable, Equatable {
         self.messages = messages
         self.logs = logs
         self.lastSummary = lastSummary
+        self.contextSummary = contextSummary
+        self.summarizedMessageCount = summarizedMessageCount
+        self.estimatedTokens = estimatedTokens
+        self.contextLimit = contextLimit
+        self.messageCount = messageCount
+        self.logCount = logCount
+        self.isSummaryOnly = isSummaryOnly
+    }
+}
+
+public struct TaskCompactRequest: Codable, Sendable {
+    public let taskId: UUID?
+
+    public init(taskId: UUID? = nil) {
+        self.taskId = taskId
+    }
+}
+
+public struct TaskRenameRequest: Codable, Sendable {
+    public let taskId: UUID
+    public let title: String
+
+    public init(taskId: UUID, title: String) {
+        self.taskId = taskId
+        self.title = title
     }
 }
 
@@ -336,6 +407,9 @@ public struct AgentStatusResponse: Codable, Sendable {
     public let tasks: [GhostMacTaskRecord]
     public let schedules: [ScheduledTask]
     public let provider: ModelProvider?
+    public let selectedTask: GhostMacTaskRecord?
+    public let promptTokens: Int?
+    public let contextLimit: Int?
 
     public init(
         state: AgentRunState,
@@ -349,7 +423,10 @@ public struct AgentStatusResponse: Codable, Sendable {
         pendingApproval: PendingApproval? = nil,
         tasks: [GhostMacTaskRecord] = [],
         schedules: [ScheduledTask] = [],
-        provider: ModelProvider? = nil
+        provider: ModelProvider? = nil,
+        selectedTask: GhostMacTaskRecord? = nil,
+        promptTokens: Int? = nil,
+        contextLimit: Int? = nil
     ) {
         self.state = state
         self.model = model
@@ -363,6 +440,9 @@ public struct AgentStatusResponse: Codable, Sendable {
         self.tasks = tasks
         self.schedules = schedules
         self.provider = provider
+        self.selectedTask = selectedTask
+        self.promptTokens = promptTokens
+        self.contextLimit = contextLimit
     }
 }
 

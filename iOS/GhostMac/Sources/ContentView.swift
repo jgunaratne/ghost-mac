@@ -8,7 +8,6 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab = 0
-    @State private var selectedTaskId: UUID?
     @State private var showScreenDrawer = true
 
     @State private var promptText = ""
@@ -40,11 +39,7 @@ struct ContentView: View {
     }
 
     var activeTask: GhostMacTaskRecord? {
-        let targetId = selectedTaskId ?? client.status?.activeTaskId
-        if let targetId, let found = client.status?.tasks.first(where: { $0.id == targetId }) {
-            return found
-        }
-        return client.status?.tasks.first
+        client.displayedTask
     }
 
     var body: some View {
@@ -119,9 +114,10 @@ struct ContentView: View {
                 threadAndActivityView
 
                 if let msg = client.feedbackMessage ?? speech.errorMessage, !msg.isEmpty {
+                    let isInfo = msg.hasPrefix("Compacted") || msg.hasPrefix("Chat context is already compact")
                     Text(msg)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(isInfo ? Color.accentColor : Color.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
@@ -320,18 +316,70 @@ struct ContentView: View {
 
     private var threadAndActivityView: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(activeTask?.title ?? "Gemini Neon")
+            HStack(spacing: 8) {
+                Text(client.isComposingNewChat ? "New Chat" : (activeTask?.title ?? "Gemini Neon"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
+                if client.isCompacting {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else if let task = activeTask, let tokens = task.estimatedTokens, let limit = task.contextLimit, limit > 0 {
+                    Text("\(ContextManager.formatTokenCount(tokens))/\(ContextManager.formatTokenCount(limit))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Double(tokens) >= Double(limit) * 0.72 ? .orange : .secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(.tertiarySystemBackground))
+                        .clipShape(Capsule())
+                }
                 if let task = activeTask {
                     statePill(task.state)
                 }
+                Button {
+                    client.startNewChat()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(client.isComposingNewChat)
+                .accessibilityLabel("Start a new chat")
+
+                if let task = activeTask {
+                    Menu {
+                        Button {
+                            Task { await client.compactTask(task.id) }
+                        } label: {
+                            Label("Compact Context", systemImage: "arrow.down.right.and.arrow.up.left")
+                        }
+                        .disabled(isRunning || client.isCompacting)
+
+                        Button(role: .destructive) {
+                            Task { await client.deleteTask(task.id) }
+                        } label: {
+                            Label("Delete Chat", systemImage: "trash")
+                        }
+                        .disabled(isRunning && task.id == client.status?.activeTaskId)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Chat actions")
+                }
             }
 
-            if let task = activeTask, (!task.messages.isEmpty || !task.logs.isEmpty) {
+            if client.isComposingNewChat {
+                ContentUnavailableView(
+                    "New Chat",
+                    systemImage: "square.and.pencil",
+                    description: Text(client.isThisPhone
+                        ? "Speak or type a goal below to start a fresh thread on this phone."
+                        : "Speak or type a goal below to start a fresh thread with clean context.")
+                )
+            } else if let task = activeTask, (!task.messages.isEmpty || !task.logs.isEmpty) {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
@@ -434,31 +482,39 @@ struct ContentView: View {
         NavigationStack {
             Group {
                 if let tasks = client.status?.tasks, !tasks.isEmpty {
-                    List(tasks) { task in
-                        Button {
-                            selectedTaskId = task.id
-                            selectedTab = 0
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(task.title)
-                                        .font(.headline)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    statePill(task.state)
-                                }
-                                if let summary = task.lastSummary, !summary.isEmpty {
-                                    Text(summary)
+                    List {
+                        ForEach(tasks) { task in
+                            Button {
+                                client.selectTask(task.id)
+                                selectedTab = 0
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(task.title)
+                                            .font(.headline)
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        statePill(task.state)
+                                    }
+                                    if let summary = task.lastSummary, !summary.isEmpty {
+                                        Text(summary)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                    Text("\(task.effectiveMessageCount) msgs • \(task.updatedAt.formatted(date: .abbreviated, time: .shortened))")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(2)
                                 }
-                                Text("\(task.messages.count) msgs • \(task.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                .padding(.vertical, 2)
                             }
-                            .padding(.vertical, 2)
+                        }
+                        .onDelete { offsets in
+                            for idx in offsets {
+                                let id = tasks[idx].id
+                                Task { await client.deleteTask(id) }
+                            }
                         }
                     }
                 } else {
@@ -470,6 +526,17 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Task Inbox")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        client.startNewChat()
+                        selectedTab = 0
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("Start a new chat")
+                }
+            }
             .refreshable {
                 await client.refreshAll()
             }
@@ -1150,6 +1217,7 @@ struct ContentView: View {
     }
 
     private func submitPrompt(newTask: Bool) {
+        guard !isRunning else { return }
         speech.stop()
         let text = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -1158,7 +1226,6 @@ struct ContentView: View {
             if !newTask, let tid = activeTask?.id {
                 await client.sendFollowUp(text, taskId: tid)
             } else {
-                selectedTaskId = nil
                 await client.sendPrompt(text)
             }
         }

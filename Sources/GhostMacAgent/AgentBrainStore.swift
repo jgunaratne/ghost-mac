@@ -78,7 +78,11 @@ final class AgentBrainStore: @unchecked Sendable {
         let safe = sanitizeSkillName(name)
         guard !safe.isEmpty else { return nil }
         let path = (skillsDir as NSString).appendingPathComponent("\(safe).md")
-        return try? String(contentsOfFile: path, encoding: .utf8)
+        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        if raw.count > 12_000 {
+            return String(raw.prefix(12_000)) + "\n... [truncated]"
+        }
+        return raw
     }
 
     func saveSkill(name: String, content: String) -> String {
