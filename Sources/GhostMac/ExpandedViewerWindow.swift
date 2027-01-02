@@ -90,10 +90,12 @@ struct ExpandedViewerWindow: View {
             }
 
             if let msg = client.feedbackMessage, !msg.isEmpty {
+                let isInfo = msg.hasPrefix("Compacted") || msg.hasPrefix("Chat context is already compact") || msg.hasPrefix("Copied")
+                let tint: Color = isInfo ? .accentColor : .red
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    Image(systemName: isInfo ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(tint)
                         .accessibilityHidden(true)
                     Text(msg)
                         .font(.footnote)
@@ -114,14 +116,14 @@ struct ExpandedViewerWindow: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(Color.red.opacity(0.14))
+                .background(tint.opacity(0.14))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Alert: \(msg)")
             }
 
             Divider()
 
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Button(clickMode == "double_click" ? "2× Click ✓" : "2× Click") {
                     clickMode = (clickMode == "double_click") ? "click" : "double_click"
                 }
@@ -191,7 +193,82 @@ struct ExpandedViewerWindow: View {
 
                 Divider().frame(height: 18)
 
-                TextField("Gemini Neon prompt…", text: $promptText, axis: .vertical)
+                let chats = client.status?.tasks ?? []
+                let currentTitle = client.isComposingNewChat ? "New Chat" : (client.displayedTask?.title ?? "Chat")
+                let shortTitle = currentTitle.count > 20 ? String(currentTitle.prefix(19)) + "…" : currentTitle
+                Menu {
+                    Button {
+                        client.startNewChat()
+                    } label: {
+                        Label("New Chat", systemImage: "square.and.pencil")
+                    }
+                    if !chats.isEmpty {
+                        Divider()
+                        ForEach(chats) { task in
+                            Button {
+                                client.selectTask(task.id)
+                            } label: {
+                                let label = task.title.count > 44 ? String(task.title.prefix(43)) + "…" : task.title
+                                if !client.isComposingNewChat && task.id == client.displayedTask?.id {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
+                    if let task = client.displayedTask {
+                        Divider()
+                        let liveLogs = (task.id == client.status?.activeTaskId && !((client.status?.logs ?? []).isEmpty)) ? client.status?.logs : nil
+                        Button {
+                            let text = task.formattedTranscript(logsOverride: liveLogs, includeSteps: false)
+                            guard !text.isEmpty else { return }
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                            let notice = "Copied chat to clipboard."
+                            client.feedbackMessage = notice
+                            Task {
+                                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                                if client.feedbackMessage == notice { client.feedbackMessage = nil }
+                            }
+                        } label: {
+                            Label("Copy Chat", systemImage: "doc.on.doc")
+                        }
+                        .disabled(task.messages.isEmpty && (liveLogs ?? task.logs).isEmpty)
+                        Button {
+                            Task { await client.compactTask(task.id) }
+                        } label: {
+                            Label("Compact Context", systemImage: "arrow.down.right.and.arrow.up.left")
+                        }
+                        .disabled(isRunning || client.isCompacting)
+                        Button(role: .destructive) {
+                            Task { await client.deleteTask(task.id) }
+                        } label: {
+                            Label("Delete Chat", systemImage: "trash")
+                        }
+                        .disabled(isRunning && task.id == client.status?.activeTaskId)
+                    }
+                } label: {
+                    Label(shortTitle, systemImage: "bubble.left.and.bubble.right")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .help("Switch chat, compact context, or delete chat")
+
+                Button {
+                    client.startNewChat()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .disabled(client.isComposingNewChat)
+                .help("Start a new chat")
+                .accessibilityLabel("Start a new chat")
+
+                TextField(client.displayedTask != nil ? "Follow up…" : "Gemini Neon prompt…", text: $promptText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
                     .lineLimit(1...6)

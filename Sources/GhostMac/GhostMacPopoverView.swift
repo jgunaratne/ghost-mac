@@ -294,7 +294,7 @@ struct GhostMacPopoverView: View {
             promptInputBar
 
             if let msg = client.feedbackMessage, !msg.isEmpty {
-                let isInfo = msg.hasPrefix("Compacted") || msg.hasPrefix("Chat context is already compact")
+                let isInfo = msg.hasPrefix("Compacted") || msg.hasPrefix("Chat context is already compact") || msg.hasPrefix("Copied")
                 let tint: Color = isInfo ? .accentColor : .red
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: isInfo ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -686,9 +686,21 @@ struct GhostMacPopoverView: View {
             return []
         }()
         let chatList = client.status?.tasks ?? []
+        let rawTitle = client.isComposingNewChat ? "New Chat" : (selected?.title ?? "Chat")
+        let displayTitle = rawTitle.count > 34 ? String(rawTitle.prefix(33)) + "…" : rawTitle
+        let displayTokens: Int? = {
+            guard let task = selected else { return nil }
+            if let est = task.estimatedTokens { return est }
+            return task.messages.isEmpty ? nil : ContextManager.estimateTokens(for: task)
+        }()
+        let displayLimit: Int? = {
+            guard let task = selected else { return nil }
+            if let lim = task.contextLimit, lim > 0 { return lim }
+            return displayTokens != nil ? ContextManager.contextLimit(provider: client.provider) : nil
+        }()
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         showActivity.toggle()
@@ -697,7 +709,7 @@ struct GhostMacPopoverView: View {
                     Image(systemName: showActivity ? "chevron.down" : "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 14, height: 20)
+                        .frame(width: 24, height: 28)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -715,7 +727,7 @@ struct GhostMacPopoverView: View {
                             Button {
                                 client.selectTask(task.id)
                             } label: {
-                                let title = task.title.count > 44 ? String(task.title.prefix(43)) + "…" : task.title
+                                let title = task.title.count > 48 ? String(task.title.prefix(47)) + "…" : task.title
                                 let suffix = task.state == .running ? " (running)" : " (\(task.effectiveMessageCount))"
                                 if !client.isComposingNewChat && task.id == selected?.id {
                                     Label(title + suffix, systemImage: "checkmark")
@@ -726,55 +738,59 @@ struct GhostMacPopoverView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(client.isComposingNewChat ? "New Chat" : (selected?.title ?? "Chat"))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary.opacity(0.88))
+                    HStack(spacing: 6) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .font(.callout)
+                        Text(displayTitle)
+                            .font(.callout.weight(.medium))
                             .lineLimit(1)
                             .truncationMode(.tail)
+                        Spacer(minLength: 4)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: 230, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .menuStyle(.borderlessButton)
-                .help("Switch between chats or start a new chat")
-                .accessibilityLabel("Current chat: \(client.isComposingNewChat ? "New Chat" : (selected?.title ?? "Chat"))")
-
-                Spacer(minLength: 4)
-
-                if client.isCompacting {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .help("Compacting chat context…")
-                } else if let task = selected, let tokens = task.estimatedTokens, let limit = task.contextLimit, limit > 0 {
-                    Text("\(ContextManager.formatTokenCount(tokens))/\(ContextManager.formatTokenCount(limit))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(Double(tokens) >= Double(limit) * 0.72 ? .orange : .secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06))
-                        .clipShape(Capsule())
-                        .help("Estimated context usage: \(tokens) of \(limit) tokens")
-                }
+                .buttonStyle(.bordered)
+                .menuIndicator(.hidden)
+                .controlSize(.large)
+                .layoutPriority(-1)
+                .help("Switch between chats (\(chatList.count)) or start a new chat")
+                .accessibilityLabel("Current chat: \(rawTitle)")
 
                 Button {
                     client.startNewChat()
                 } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 22)
-                        .contentShape(Rectangle())
+                    Label("New", systemImage: "square.and.pencil")
+                        .font(.callout.weight(.medium))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .fixedSize()
                 .disabled(client.isComposingNewChat)
-                .help("New chat")
+                .help("Start a new chat")
                 .accessibilityLabel("Start a new chat")
 
                 if let task = selected {
                     Menu {
+                        Button {
+                            copyText(task.formattedTranscript(logsOverride: taskLogs, includeSteps: false), notice: "Copied chat to clipboard.")
+                        } label: {
+                            Label("Copy Chat", systemImage: "doc.on.doc")
+                        }
+                        .disabled(task.messages.isEmpty && taskLogs.isEmpty)
+
+                        if !taskLogs.isEmpty {
+                            Button {
+                                copyText(task.formattedTranscript(logsOverride: taskLogs, includeSteps: true), notice: "Copied chat and steps to clipboard.")
+                            } label: {
+                                Label("Copy Chat & Steps", systemImage: "list.bullet.rectangle")
+                            }
+                        }
+
+                        Divider()
+
                         Button {
                             Task { await client.compactTask(task.id) }
                         } label: {
@@ -791,34 +807,82 @@ struct GhostMacPopoverView: View {
                         }
                         .disabled(isRunning && isViewingActive)
                     } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 22)
-                            .contentShape(Rectangle())
+                        Image(systemName: "ellipsis")
+                            .font(.callout.weight(.semibold))
+                            .frame(width: 16, height: 16)
                     }
-                    .menuStyle(.borderlessButton)
+                    .buttonStyle(.bordered)
+                    .menuIndicator(.hidden)
+                    .controlSize(.large)
+                    .fixedSize()
                     .help("Chat actions")
                     .accessibilityLabel("Chat actions")
                 }
             }
 
             if showActivity {
+                if let task = selected, !client.isComposingNewChat {
+                    HStack(spacing: 8) {
+                        Text("\(task.effectiveMessageCount) \(task.effectiveMessageCount == 1 ? "message" : "messages")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if client.isCompacting {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("Compacting…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else if let tokens = displayTokens, let limit = displayLimit, limit > 0 {
+                            Text("~\(ContextManager.formatTokenCount(tokens)) / \(ContextManager.formatTokenCount(limit)) tokens")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Double(tokens) >= Double(limit) * 0.72 ? .orange : .secondary)
+                                .help("Estimated context usage: \(tokens) of \(limit) tokens")
+                        }
+                        if !task.messages.isEmpty || !taskLogs.isEmpty {
+                            Button {
+                                copyText(task.formattedTranscript(logsOverride: taskLogs, includeSteps: false), notice: "Copied chat to clipboard.")
+                            } label: {
+                                Label("Copy All", systemImage: "doc.on.doc")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Copy all chat output to clipboard")
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+
                 if client.isComposingNewChat {
-                    Text("New chat — click the screen to interact directly, or type a goal above to start a fresh thread.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(Color.primary.opacity(0.035))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(spacing: 6) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        Text("New Chat")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Type a goal above to start a fresh thread with clean context.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .padding(.horizontal, 16)
+                    .background(Color.primary.opacity(0.035))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else if let task = selected, (!task.messages.isEmpty || !taskLogs.isEmpty) {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 8) {
+                            LazyVStack(alignment: .leading, spacing: 10) {
                                 ForEach(task.messages) { msg in
                                     HStack(alignment: .top) {
-                                        if msg.role == "user" { Spacer(minLength: 40) }
+                                        if msg.role == "user" { Spacer(minLength: 44) }
                                         Group {
                                             if msg.role == "user" {
                                                 Text(msg.text)
@@ -827,13 +891,25 @@ struct GhostMacPopoverView: View {
                                                 MarkdownText(msg.text, font: .callout)
                                             }
                                         }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(msg.role == "user" ? GhostMacTheme.primaryAction : Color.primary.opacity(0.07))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(msg.role == "user" ? Color.accentColor : Color.primary.opacity(0.07))
                                         .foregroundStyle(msg.role == "user" ? .white : .primary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                         .textSelection(.enabled)
-                                        if msg.role != "user" { Spacer(minLength: 20) }
+                                        .contextMenu {
+                                            Button {
+                                                copyText(msg.text, notice: "Copied message to clipboard.")
+                                            } label: {
+                                                Label("Copy Message", systemImage: "doc.on.doc")
+                                            }
+                                            Button {
+                                                copyText(task.formattedTranscript(logsOverride: taskLogs, includeSteps: false), notice: "Copied chat to clipboard.")
+                                            } label: {
+                                                Label("Copy Entire Chat", systemImage: "doc.on.doc.fill")
+                                            }
+                                        }
+                                        if msg.role != "user" { Spacer(minLength: 24) }
                                     }
                                     .id(msg.id)
                                 }
@@ -867,19 +943,23 @@ struct GhostMacPopoverView: View {
                                                 .frame(maxWidth: .infinity, alignment: .leading)
                                             }
                                         }
-                                        .padding(.top, 4)
+                                        .padding(.top, 6)
                                     }
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(Color.primary.opacity(0.04))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
 
                                 Color.clear
                                     .frame(height: 1)
                                     .id("activity-bottom")
                             }
-                            .padding(10)
+                            .padding(12)
                         }
-                        .frame(height: 210)
+                        .frame(height: client.isThisMac ? 320 : 220)
                         .background(Color.primary.opacity(0.035))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1023,6 +1103,19 @@ struct GhostMacPopoverView: View {
             try? await Task.sleep(nanoseconds: 450_000_000)
             if lastClickIndicator == location {
                 lastClickIndicator = nil
+            }
+        }
+    }
+
+    private func copyText(_ text: String, notice: String) {
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        client.feedbackMessage = notice
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if client.feedbackMessage == notice {
+                client.feedbackMessage = nil
             }
         }
     }

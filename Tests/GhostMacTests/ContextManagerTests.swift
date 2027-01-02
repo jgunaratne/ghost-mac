@@ -240,4 +240,31 @@ struct ContextManagerTests {
         #expect(ContextManager.formatTokenCount(14_200) == "14k")
         #expect(ContextManager.formatTokenCount(128_000) == "128k")
     }
+
+    @Test func formattedTranscriptIncludesMessagesAndOptionalSteps() {
+        let record = GhostMacTaskRecord(
+            title: "Test",
+            messages: [
+                TaskMessage(role: "user", text: "Hello"),
+                TaskMessage(role: "assistant", text: "Hi there")
+            ],
+            logs: [
+                AgentLogEntry(kind: .action, title: "open_app", detail: "name=Safari")
+            ]
+        )
+        let plain = record.formattedTranscript(includeSteps: false)
+        #expect(plain == "You:\nHello\n\nAssistant:\nHi there")
+
+        let withSteps = record.formattedTranscript(includeSteps: true)
+        #expect(withSteps.contains("You:\nHello"))
+        #expect(withSteps.contains("--- Steps ---"))
+        #expect(withSteps.contains("[action] open_app: name=Safari"))
+
+        let logsOnly = GhostMacTaskRecord(
+            title: "Running",
+            messages: [],
+            logs: [AgentLogEntry(kind: .info, title: "Starting")]
+        )
+        #expect(logsOnly.formattedTranscript(includeSteps: false) == "[info] Starting")
+    }
 }

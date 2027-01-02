@@ -114,7 +114,7 @@ struct ContentView: View {
                 threadAndActivityView
 
                 if let msg = client.feedbackMessage ?? speech.errorMessage, !msg.isEmpty {
-                    let isInfo = msg.hasPrefix("Compacted") || msg.hasPrefix("Chat context is already compact")
+                    let isInfo = msg.hasPrefix("Compacted") || msg.hasPrefix("Chat context is already compact") || msg.hasPrefix("Copied")
                     Text(msg)
                         .font(.caption)
                         .foregroundStyle(isInfo ? Color.accentColor : Color.red)
@@ -315,46 +315,95 @@ struct ContentView: View {
     }
 
     private var threadAndActivityView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(client.isComposingNewChat ? "New Chat" : (activeTask?.title ?? "Gemini Neon"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                if client.isCompacting {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else if let task = activeTask, let tokens = task.estimatedTokens, let limit = task.contextLimit, limit > 0 {
-                    Text("\(ContextManager.formatTokenCount(tokens))/\(ContextManager.formatTokenCount(limit))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(Double(tokens) >= Double(limit) * 0.72 ? .orange : .secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(.tertiarySystemBackground))
-                        .clipShape(Capsule())
+        let chatList = client.status?.tasks ?? []
+        let headerTitle = client.isComposingNewChat ? "New Chat" : (activeTask?.title ?? "Gemini Neon")
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                Menu {
+                    Button {
+                        client.startNewChat()
+                    } label: {
+                        Label("New Chat", systemImage: "square.and.pencil")
+                    }
+                    if !chatList.isEmpty {
+                        Divider()
+                        ForEach(chatList) { task in
+                            Button {
+                                client.selectTask(task.id)
+                            } label: {
+                                let title = task.title.count > 44 ? String(task.title.prefix(43)) + "…" : task.title
+                                let suffix = task.state == .running ? " (running)" : " (\(task.effectiveMessageCount))"
+                                if !client.isComposingNewChat && task.id == activeTask?.id {
+                                    Label(title + suffix, systemImage: "checkmark")
+                                } else {
+                                    Text(title + suffix)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(headerTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                if let task = activeTask {
-                    statePill(task.state)
-                }
+                .accessibilityLabel("Current chat: \(headerTitle)")
+                .accessibilityHint("Switch between chats or start a new chat")
+
                 Button {
                     client.startNewChat()
                 } label: {
                     Image(systemName: "square.and.pencil")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 24, height: 24)
                 }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .controlSize(.regular)
                 .disabled(client.isComposingNewChat)
                 .accessibilityLabel("Start a new chat")
 
                 if let task = activeTask {
+                    let liveLogs = (task.id == client.status?.activeTaskId && !((client.status?.logs ?? []).isEmpty)) ? client.status?.logs : nil
+                    let effectiveLogs = liveLogs ?? task.logs
                     Menu {
+                        Button {
+                            copyText(task.formattedTranscript(logsOverride: liveLogs, includeSteps: false), notice: "Copied chat to clipboard.")
+                        } label: {
+                            Label("Copy Chat", systemImage: "doc.on.doc")
+                        }
+                        .disabled(task.messages.isEmpty && effectiveLogs.isEmpty)
+
+                        if !effectiveLogs.isEmpty {
+                            Button {
+                                copyText(task.formattedTranscript(logsOverride: liveLogs, includeSteps: true), notice: "Copied chat and steps to clipboard.")
+                            } label: {
+                                Label("Copy Chat & Steps", systemImage: "list.bullet.rectangle")
+                            }
+                        }
+
+                        Divider()
+
                         Button {
                             Task { await client.compactTask(task.id) }
                         } label: {
                             Label("Compact Context", systemImage: "arrow.down.right.and.arrow.up.left")
                         }
                         .disabled(isRunning || client.isCompacting)
+
+                        Divider()
 
                         Button(role: .destructive) {
                             Task { await client.deleteTask(task.id) }
@@ -363,12 +412,43 @@ struct ContentView: View {
                         }
                         .disabled(isRunning && task.id == client.status?.activeTaskId)
                     } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 24, height: 24)
                     }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.regular)
                     .accessibilityLabel("Chat actions")
                 }
+            }
+
+            if let task = activeTask, !client.isComposingNewChat {
+                HStack(alignment: .center, spacing: 8) {
+                    statePill(task.state)
+                    Text("\(task.effectiveMessageCount) \(task.effectiveMessageCount == 1 ? "msg" : "msgs")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if client.isCompacting {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Compacting…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        let tokens = task.estimatedTokens ?? (task.messages.isEmpty ? nil : ContextManager.estimateTokens(for: task))
+                        let limit = (task.contextLimit ?? 0) > 0 ? task.contextLimit : ContextManager.contextLimit(provider: client.provider)
+                        if let tokens, let limit, limit > 0 {
+                            Text("~\(ContextManager.formatTokenCount(tokens)) / \(ContextManager.formatTokenCount(limit)) tokens")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Double(tokens) >= Double(limit) * 0.72 ? .orange : .secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 2)
             }
 
             if client.isComposingNewChat {
@@ -382,7 +462,7 @@ struct ContentView: View {
             } else if let task = activeTask, (!task.messages.isEmpty || !task.logs.isEmpty) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                        LazyVStack(alignment: .leading, spacing: 10) {
                             ForEach(task.messages) { msg in
                                 HStack {
                                     if msg.role == "user" { Spacer(minLength: 36) }
@@ -400,6 +480,18 @@ struct ContentView: View {
                                     .foregroundStyle(msg.role == "user" ? .white : .primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 14))
                                     .textSelection(.enabled)
+                                    .contextMenu {
+                                        Button {
+                                            copyText(msg.text, notice: "Copied message to clipboard.")
+                                        } label: {
+                                            Label("Copy Message", systemImage: "doc.on.doc")
+                                        }
+                                        Button {
+                                            copyText(task.formattedTranscript(includeSteps: false), notice: "Copied chat to clipboard.")
+                                        } label: {
+                                            Label("Copy Entire Chat", systemImage: "doc.on.doc.fill")
+                                        }
+                                    }
                                     if msg.role != "user" { Spacer(minLength: 24) }
                                 }
                             }
@@ -426,18 +518,21 @@ struct ContentView: View {
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                         }
                                     }
-                                    .padding(.top, 4)
+                                    .padding(.top, 6)
                                 }
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 2)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color(.tertiarySystemBackground).opacity(0.7))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
 
                             Color.clear
                                 .frame(height: 1)
                                 .id("chat-bottom")
                         }
-                        .padding(10)
+                        .padding(12)
                     }
                     .background(Color(.secondarySystemBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -464,6 +559,9 @@ struct ContentView: View {
                         }
                     }
                 }
+            } else if activeTask?.isSummaryOnly == true {
+                ProgressView("Loading chat…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
                     "Ready for Gemini Neon",
@@ -903,19 +1001,6 @@ struct ContentView: View {
                         .submitLabel(.send)
                         .disabled(!client.canSend || client.isSendingPrompt)
                         .onSubmit { submitPrompt(newTask: false) }
-
-                    if !isRunning && activeTask != nil {
-                        Button {
-                            submitPrompt(newTask: true)
-                        } label: {
-                            Image(systemName: "plus.circle")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                                .frame(height: 44)
-                        }
-                        .disabled(!client.canSend || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.isSendingPrompt)
-                        .accessibilityLabel("Start as a new task")
-                    }
                 }
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)
@@ -1214,6 +1299,18 @@ struct ContentView: View {
         guard !text.isEmpty else { return }
         manualTypeText = ""
         client.enqueueInput(ManualInputRequest(action: "type", text: text, pressEnter: pressEnter))
+    }
+
+    private func copyText(_ text: String, notice: String) {
+        guard !text.isEmpty else { return }
+        UIPasteboard.general.string = text
+        client.feedbackMessage = notice
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if client.feedbackMessage == notice {
+                client.feedbackMessage = nil
+            }
+        }
     }
 
     private func submitPrompt(newTask: Bool) {

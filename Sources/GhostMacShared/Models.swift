@@ -277,6 +277,28 @@ public struct GhostMacTaskRecord: Codable, Identifiable, Sendable, Equatable {
         )
     }
 
+    public func formattedTranscript(logsOverride: [AgentLogEntry]? = nil, includeSteps: Bool = false) -> String {
+        var sections: [String] = []
+        if !messages.isEmpty {
+            let body = messages.map { msg -> String in
+                let speaker = msg.role == "user" ? "You" : "Assistant"
+                return "\(speaker):\n\(msg.text)"
+            }.joined(separator: "\n\n")
+            sections.append(body)
+        }
+        let entries = logsOverride ?? logs
+        if (includeSteps || messages.isEmpty) && !entries.isEmpty {
+            let steps = entries.map { entry -> String in
+                if let detail = entry.detail, !detail.isEmpty {
+                    return "[\(entry.kind.rawValue)] \(entry.title): \(detail)"
+                }
+                return "[\(entry.kind.rawValue)] \(entry.title)"
+            }.joined(separator: "\n")
+            sections.append(sections.isEmpty ? steps : "--- Steps ---\n\(steps)")
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
     public init(
         id: UUID = UUID(),
         title: String,

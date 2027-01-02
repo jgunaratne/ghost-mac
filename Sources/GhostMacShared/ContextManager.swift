@@ -52,6 +52,15 @@ public enum ContextManager {
         return "\(max(0, count))"
     }
 
+    public static func estimateTokens(for record: GhostMacTaskRecord) -> Int {
+        var chars = (record.contextSummary ?? "").count
+        let start = max(0, min(record.summarizedMessageCount ?? 0, record.messages.count))
+        for msg in record.messages[start...] {
+            chars += msg.text.count + 16
+        }
+        return estimatedBaseOverheadTokens + (chars / 4)
+    }
+
     // MARK: - Token Estimation
 
     public static func estimateTokens(in entries: [[String: Any]], provider: ModelProvider) -> Int {
